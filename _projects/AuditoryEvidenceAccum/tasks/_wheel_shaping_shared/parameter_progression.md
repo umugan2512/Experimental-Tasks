@@ -184,20 +184,47 @@ Whichever comes first ends the session. The 1.5 mL daily water cap was removed o
 `DAY_WATER_CONSUMED_UL`, `WATER_CONSUMED_EARLIER_TODAY_UL`); older sessions may show
 `SESSION_END_REASON=water_cap`.
 
+## Session stops (Stages 3-5)
+
+Whichever comes first ends the session (`SESSION_END_REASON` in brackets):
+
+| Stop | Value |
+|---|---|
+| Time (`cap_90min`, a label from before the cap was cut) | 45 min, shortened by an interrupted bout earlier the same hour |
+| No trial started (`no_initiation_3min`) | 3 min |
+| Aborts in a row (`consecutive_aborts`) | 20 |
+| Response timeouts (`consecutive_no_responses`, since 2026-11-18) | 10, with no correct or wrong choice between them. Aborts in between neither count nor reset. |
+| Sub-chance accuracy (`subchance_accuracy`) | 3 consecutive 20-trial main blocks below 50% |
+| Trials (`max_trials`) | 1000 |
+
+The response-timeout stop came from UM001's first Stage 3 session (`20261118-161324`, stopped by
+hand at 34 min): from minute 25 it mostly let the dot time out, mixed with the odd abort, and no
+other stop could fire. With aborts neutral it would have ended at minute 26; had an abort reset
+the count, it would never have fired.
+
 ## Punishment and error/abort ITIs (not staircased, any stage)
 
-The 350ms LED + full-white-screen flash on errors and aborts is **deliberate**: bright light is
+The LED + full-white-screen flash on errors and aborts (`VAR_ERROR_FLASH_S` = 0.5s since
+2026-11-16, per instruction; 0.35s before; VAL `ERROR_FLASH_S`) is **deliberate**: bright light is
 aversive and doesn't interfere with the auditory cues; there is no auditory error cue. On choice
 trials it follows errors only, so it is confounded with the error outcome and must be its own
 event regressor in any neural model.
 
+**Stage 3 has no flash since 2026-11-19** (`VAR_PUNISH_FLASH = False`, per instruction: it
+didn't help and hindered), and its error ITI is **7.0s** (was 4.0s); aborts still cost the error
+ITI, so 7.0s too. `AbortPunish`/`ErrorPunish` stay in the machine as 0s states that send
+SoftCode 3, the outcome marker the next trial's ITI audio upload waits for. `ERROR_FLASH_S`
+is registered as 0 and `INCORRECT_ITI_S` as 7.0 (training-log columns `Error flash (s)`,
+`Error ITI (s)`). Stages 4/5 keep the 0.5s flash and the 4.0s ITI. The bullets below describe
+Stages 4/5, and Stage 3 before 2026-11-19.
+
 - **Wrong-direction wheel turn** (Stages 3/4/5 only — Stages 1/2 have no correct-side concept at
-  all): `ErrorConsumption` → `ErrorPunish` (350ms flash) → `IncorrectITI` (fixed
+  all): `ErrorConsumption` → `ErrorPunish` (0.5s flash) → `IncorrectITI` (fixed
   `VAR_INCORRECT_ITI_S = 4.0s`). Since 2026-11-11 (spec B8) `ErrorConsumption` lasts a per-trial
   U(0.7, 1.0)s (`ERROR_FLASH_DELAY_S`) and a lick no longer ends it: the flash used to come at the
   first lick or 0.5s, locked to lick onset and overlapping J2. 0.7s is 100ms after the latest dot
   offset.
-- **Mid-cue wheel-movement abort** (Stages 3/4/5 only): `WheelAbort` → `AbortPunish` (350ms
+- **Mid-cue wheel-movement abort** (Stages 3/4/5 only): `WheelAbort` → `AbortPunish` (0.5s
   flash) → `AbortITI` = `VAR_INCORRECT_ITI_S` (4.0s, since 2026-11-11, spec A4; was 1–2s, which
   made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. The same side is
   re-offered with fresh clicks (`TRIAL_TYPE='repeat'`).

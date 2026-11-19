@@ -47,7 +47,7 @@ direction was being learned, and with one-sided clicks it only added same-side c
 STIM_DURATION_RESET_FROM_S; the key is no longer written.
 
 The ITIs are FIXED from Stage 3 on (2026-11-11 spec A2): correct VAR_ITI_S = 1.5s (where Stage 2
-leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 4.0s. A correct-ITI staircase raised the ITI on
+leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19). A correct-ITI staircase raised the ITI on
 correct streaks, which cut the reward rate for good performance and shrank the error/correct
 contrast from 2.7x toward 1.33x while direction was being learned. A saved 'iti_s' above 1.5s
 (from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-5 no longer write 'iti_s'.
@@ -86,13 +86,14 @@ import session_csv_parser
 import click_train_v2 as click_train
 from wheel_shaping_plots import WheelShapingPlots
 from bpod_trial_helpers import TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN
-from trial_render import run_trial_render_loop, register_trial_timing
+from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
 import host_clock
 import rotary_setup
 import lick_input
 # lick events: Port1In/Port1Out on every box (TrialRunner relabels training01's BNC2 input)
 LICK_IN, LICK_OUT = lick_input.lick_events()
 import hifi_setup
+import next_trial_audio
 import dot_display
 from camera_recorder import CameraRecorder
 from liquid_calibration import get_reward_duration_s
@@ -236,7 +237,8 @@ VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (
 # AbortITI lasts VAR_INCORRECT_ITI_S. With a cheaper abort, breaking fixation would be the cheaper
 # exit from a trial the animal expects to get wrong -- concentrated at low |gamma| once the cue has
 # wrong-side clicks, which biases the psychometric and accumulator fits.
-VAR_INCORRECT_ITI_S = 4.0            # fixed error-trial ITI, per the doc's epoch table
+VAR_INCORRECT_ITI_S = 7.0            # fixed error-trial ITI (4.0s, the doc's epoch table, until
+                                      # 2026-11-19; raised per instruction with the flash removed)
 VAR_CONSUMPTION_WINDOW_S = 3.0       # not doc-specified for this stage -- same flagged/tunable
                                       # placeholder convention as every other unspecified duration
                                       # in this codebase; matches full_protocol_lookback_test.py's
@@ -265,6 +267,9 @@ VAR_CLICK_ATTENUATION_SESSIONS = 2   # doc: "for 2-3 sessions" -- picked 2, tuna
                                       # responded main trials), so a crashed or stopped-early
                                       # session doesn't use one up (spec B9)
 
+VAR_HIFI_SAMPLING_RATE = 44100      # the HiFi's lowest rate: 4x less upload than its 192 kHz
+                                    # default (5.75s stereo click tail: 1.0MB, ~0.1s); the
+                                    # clicks (4/10 kHz) are far below its 22 kHz limit
 VAR_TARGET_SPL_DB = 70.0             # not specified by the doc -- flagged/tunable, same "pick a
                                       # reasonable default" convention as other unset parameters
                                       # here. Waveform amplitude is derived from this via
@@ -293,6 +298,8 @@ _, VAR_SESSION_CAP_S = session_csv_parser.compute_remaining_quota(
     os.path.splitext(os.path.basename(__file__))[0], VAR_SUBJECT_ID, full_cap_s=VAR_SESSION_CAP_S)
 VAR_NO_INIT_TIMEOUT_S = 3 * 60       # ...or 3 continuous minutes with no trial initiated
 VAR_CONSECUTIVE_ABORT_LIMIT = 20     # ...or 20 consecutive aborts
+VAR_CONSECUTIVE_NO_RESPONSE_LIMIT = 10   # ...or 10 response timeouts with no choice between
+                                         # them (aborts in between neither count nor reset)
 VAR_SUBCHANCE_BLOCK_SIZE = 20        # ...or sub-chance accuracy across 3 consecutive 20-trial
 VAR_SUBCHANCE_BLOCKS = 3             # blocks at the easiest level (every trial, here)
 
@@ -317,8 +324,15 @@ VAR_GO_CUE_LED_CHANNEL = 'PWM1'      # repurposed as a punishment signal only (a
 # offset on error trials only. 0.7s is 100ms after the latest possible dot offset (0.6s).
 VAR_ERROR_FLASH_DELAY_MIN_S = 0.7
 VAR_ERROR_FLASH_DELAY_MAX_S = 1.0
-VAR_ERROR_FLASH_S = 0.35             # punishment flash duration (LED + full-white screen), on
+VAR_ERROR_FLASH_S = 0.5              # 0.35s until 2026-11-16 (lengthened per instruction); punishment flash duration (LED + full-white screen), on
                                       # WheelAbort and the incorrect-choice path only.
+VAR_PUNISH_FLASH = False             # Stage 3 has no punishment flash since 2026-11-19 (per
+                                      # instruction: it didn't help and hindered). Errors and
+                                      # aborts cost only the error ITI. AbortPunish/ErrorPunish
+                                      # stay as 0s states sending SOFTCODE_PUNISH: the outcome
+                                      # marker the next trial's audio upload waits for.
+PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
+PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
 VAR_CAMERA_INDEX = None
 VAR_CAMERA_OUTPUT_PATH = 'session_video.avi'
@@ -357,7 +371,7 @@ STIM_DURATION_RESET_FROM_S = (state.get('stim_duration_s')
                               if abs((state.get('stim_duration_s') or 0) - VAR_STIM_DURATION_S) > 1e-9
                               else None)   # left by the old cue staircase
 # Read-only: Stage 1/2 own 'iti_s'. A value above VAR_ITI_S came from the old Stage 3/4 ramp.
-ITI_RESET_FROM_S = (state.get('iti_s') if (state.get('iti_s') or 0) > VAR_ITI_S + 1e-9 else None)
+ITI_RESET_FROM_S = (state.data.get('iti_s') if (state.data.get('iti_s') or 0) > VAR_ITI_S + 1e-9 else None)
 
 quiescence_unlocked = state.get('quiescence_unlocked')
 if quiescence_unlocked:
@@ -419,7 +433,7 @@ UNREWARDED_EVENT = {'R': right_event, 'L': left_event}
 # threshold has actually been crossed.
 RENDER_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG * max(1.0, VAR_ASYM_WRONG_FRACTION)
 
-hifi = hifi_setup.connect_hifi(my_bpod)
+hifi = hifi_setup.connect_hifi(my_bpod, sampling_rate=VAR_HIFI_SAMPLING_RATE)
 hifi_stop_msg_id, hifi_channel = hifi_setup.build_stop_trigger(my_bpod)
 
 VAR_LEFT_AMPLITUDE_SCALE, VAR_RIGHT_AMPLITUDE_SCALE = hifi_setup.compute_calibrated_amplitudes(
@@ -430,13 +444,17 @@ my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
 lick_input.register_lick_input(my_bpod)   # LICK_INPUT=Port1 (logged names), LICK_INPUT_PHYSICAL
-my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3=PunishFlash')   # Bpod->PC SoftCode numbers (SOFTCODE rows)
+my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0}'.format(
+    'PunishFlash' if VAR_PUNISH_FLASH else 'ErrorOrAbort'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
 # What compute_remaining_quota() found at startup (an interrupted-and-restarted bout shortens this
 # session's quota) -- registered so a surprisingly short session is traceable to its cause.
 my_bpod.register_value('QUOTA_REDUCED_BY', session_csv_parser.LAST_QUOTA_INFO.get('used_trials', 0))
 my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
                        ','.join(session_csv_parser.LAST_QUOTA_INFO.get('chain_sessions', [])))
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
+my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
+my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
 if ITI_RESET_FROM_S is not None:
@@ -531,6 +549,7 @@ session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVAN
 total_attempts = 0              # every trial attempt (warmup+main), feeds abort_rate
 total_aborts = 0
 consecutive_aborts = 0
+consecutive_no_responses = 0
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
                                  # accuracy_aos and the sub-chance stop
 choice_trials = []              # every responded trial, for the click-weight regression
@@ -557,6 +576,26 @@ def _log_warmup_exit():
 session_end_reason = None
 trial = 0
 
+def _make_trial_audio(side):
+    """ This stage's click train for `side`: ((trial_clicks, stim_seed, stim_resamples), stereo
+    waveform). Depends only on the side (fixed durations, per-session level), so the next trial's
+    can be built for both sides before its side is drawn. """
+    clicks = click_train.draw_trial_clicks_with_cue(
+        'AOS', side, VAR_STIM_DURATION_S, train_duration_s=VAR_CLICK_TRAIN_S)
+    # Warmup attenuation is a multiplier ON TOP of the calibrated base amplitude (dB below the
+    # calibrated target), not a substitute for it.
+    attenuation_mult = (10 ** (-VAR_CLICK_ATTENUATION_DB / 20.0)
+                         if _click_attenuation_remaining > 0 else 1.0)
+    left_wave, right_wave = click_train.build_waveform(
+        clicks[0], hifi.sampling_rate,
+        amplitude_scale_left=VAR_LEFT_AMPLITUDE_SCALE * attenuation_mult,
+        amplitude_scale_right=VAR_RIGHT_AMPLITUDE_SCALE * attenuation_mult,
+        stim_duration_s=VAR_CLICK_TRAIN_S)
+    return clicks, np.array([left_wave, right_wave])
+
+
+next_audio = next_trial_audio.NextTrialAudio(hifi)
+
 while True:
     now = host_clock.now()
     if now - session_start_time >= VAR_SESSION_CAP_S:
@@ -567,6 +606,9 @@ while True:
         break
     if consecutive_aborts >= VAR_CONSECUTIVE_ABORT_LIMIT:
         session_end_reason = 'consecutive_aborts'
+        break
+    if consecutive_no_responses >= VAR_CONSECUTIVE_NO_RESPONSE_LIMIT:
+        session_end_reason = 'consecutive_no_responses'
         break
     if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
         recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
@@ -610,19 +652,19 @@ while True:
         # additions.txt T1: fresh per-trial seed, not a globally reseeded generator.
         stim_duration_this_trial = VAR_STIM_DURATION_S
         iti_this_trial = VAR_ITI_S
-        trial_clicks, stim_seed, stim_resamples = click_train.draw_trial_clicks_with_cue(
-            'AOS', side, stim_duration_this_trial, train_duration_s=VAR_CLICK_TRAIN_S)
-        # Warmup attenuation is a multiplier ON TOP of the calibrated base amplitude (dB below the
-        # calibrated target), not a substitute for it.
-        attenuation_mult = (10 ** (-VAR_CLICK_ATTENUATION_DB / 20.0)
-                             if _click_attenuation_remaining > 0 else 1.0)
-        left_wave, right_wave = click_train.build_waveform(
-            trial_clicks, hifi.sampling_rate,
-            amplitude_scale_left=VAR_LEFT_AMPLITUDE_SCALE * attenuation_mult,
-            amplitude_scale_right=VAR_RIGHT_AMPLITUDE_SCALE * attenuation_mult,
-            stim_duration_s=VAR_CLICK_TRAIN_S)
-        hifi.load(0, np.array([left_wave, right_wave]))
-        hifi.push()
+        # Built and uploaded during the previous trial's ITI (hifi_setup.NextTrialAudio, like MATLAB
+        # Bpod's HiFiSound2AFC_TrialManager); the first trial, or one after a trial whose outcome
+        # the PC never saw, builds it here and uploads it during its own WaitQuiescence (slot 0).
+        prepared = next_audio.take(side)
+        if prepared is not None:
+            (trial_clicks, stim_seed, stim_resamples), cue_slot, prep_ms, prep_wait_ms = prepared
+            trial_wave = None
+            runner.register('AUDIO_PREP_MS', round(prep_ms, 1))
+            runner.register('AUDIO_PREP_WAIT_MS', round(prep_wait_ms, 1))
+        else:
+            (trial_clicks, stim_seed, stim_resamples), trial_wave = _make_trial_audio(side)
+            cue_slot = 0
+        runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
 
         runner.register('TRIAL_TYPE', trial_type)
         runner.register('TRIAL_SIDE', side)
@@ -726,9 +768,9 @@ while True:
         # a hardware signal, instead of the render loop's own threshold comparison.
         cue_sma.add_state(
             state_name='AbortPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=PUNISH_STATE_S,
             state_change_conditions={Bpod.Events.Tup: 'AbortITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=PUNISH_OUTPUTS)
 
         cue_sma.add_state(
             state_name='AbortITI',
@@ -817,9 +859,9 @@ while True:
 
         sma.add_state(
             state_name='ErrorPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=PUNISH_STATE_S,
             state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=PUNISH_OUTPUTS)
 
         sma.add_state(
             state_name='IncorrectITI',
@@ -857,7 +899,9 @@ while True:
         def _start_cue_audio():
             # Called by the render loop the moment quiescence is met and the cue machine has been
             # told to enter CuePeriod -- the audio starts within milliseconds of CuePeriod.
-            hifi.play(0)
+            if 'error' in audio_upload:   # never play the previous trial's waveform
+                return
+            hifi.play(cue_slot)
             cue_audio['t'] = host_clock.now() - log_python_t0
 
         def _run_cue_then_choice():
@@ -899,12 +943,41 @@ while True:
         runner.start_quiescence(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG)
         decision_thread.start()
 
+        # The click train uploads while the cue machine sits in WaitQuiescence (licks, wheel and
+        # Stop/Kill all logged), not in a gap between machines; quiescence can't be declared met,
+        # so the audio can't start, until the upload is done. The HiFi has its own USB port.
+        audio_uploaded = threading.Event()
+        audio_upload = {}
+
+        def _upload_trial_audio():
+            t_up = host_clock.now()
+            try:
+                hifi.load(0, trial_wave)
+                hifi.push()
+            except Exception:
+                audio_upload['error'] = traceback.format_exc()
+            finally:
+                audio_upload['ms'] = (host_clock.now() - t_up) * 1e3
+                audio_uploaded.set()
+
+        if trial_wave is None:
+            audio_uploaded.set()   # uploaded during the previous trial's ITI
+        else:
+            threading.Thread(target=_upload_trial_audio, daemon=True).start()
+        next_audio.prepare_after_outcome(
+            _make_trial_audio,
+            lambda: outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
+                                    SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S),
+            decision_done)
+
         render = run_trial_render_loop(
             runner, dot, camera, decision_done, RENDER_THRESHOLD_DEG, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_PUNISH, punish_flash_s=VAR_ERROR_FLASH_S,
-            on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started)
+            punish_softcode=SOFTCODE_PUNISH if VAR_PUNISH_FLASH else None,
+            punish_flash_s=VAR_ERROR_FLASH_S,
+            on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
+            quiescence_gate=audio_uploaded)
         n_breaks = runner.quiescence_breaks
         last_initiation_time = host_clock.now()
         if quiescence_unlocked:
@@ -923,6 +996,12 @@ while True:
             print("Bpod Kill received -- ending session.", flush=True)
             _cleanup_and_export()
             sys.exit(0)
+
+        audio_uploaded.wait(5.0)   # set long before this unless the machine ended early
+        if 'ms' in audio_upload:
+            runner.register('AUDIO_UPLOAD_MS', round(audio_upload['ms'], 1))
+        if audio_upload.get('error') and not decision_result.get('error'):
+            decision_result['error'] = 'HiFi upload failed:\n' + audio_upload['error']
 
         if decision_result.get('error'):
             # Reported as what it is -- it used to fall through to the "Stop/Kill" message below.
@@ -1006,6 +1085,10 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
+        if outcome == 'NoResponse':
+            consecutive_no_responses += 1
+        elif outcome in ('Reward', 'NoReward'):
+            consecutive_no_responses = 0
 
         if outcome_state == 'Reward':
             response = side
@@ -1104,7 +1187,7 @@ while True:
         raise
 
 # SESSION_END_REASON is only registered for the four deliberate, explicitly-detected end
-# conditions above (cap/no-init/consecutive-aborts/subchance/max-trials) -- a Stop/Kill/crash
+# conditions above (cap/no-init/consecutive-aborts/consecutive-no-responses/subchance/max-trials) -- a Stop/Kill/crash
 # mid-trial break leaves session_end_reason as None and registers nothing, same "absence signals
 # an abnormal/early end" convention already established by full_protocol_lookback_test.py/Stage 1/2.
 if session_end_reason is not None:
