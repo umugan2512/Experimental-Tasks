@@ -1226,11 +1226,20 @@ def save_manual_fields(subject, session_started, weight_g, weight_after_g, hand_
     ws, table_start_row = build_training_log._get_or_create_subject_sheet(wb, subject)
     col_map = build_training_log._scan_existing_column_labels(ws, table_start_row)
 
+    # A changed baseline is a NEW baseline from this session on: the header cell changes (rows
+    # created later take it) and so does this session's own Baseline (g). Earlier rows keep the
+    # baseline they were saved with, so their Weight % doesn't move.
+    old_baseline = build_training_log._baseline_number(ws[build_training_log._BASELINE_WEIGHT_COL_LETTER
+                                                       + str(build_training_log._BASELINE_WEIGHT_ROW)].value)
+    new_baseline = build_training_log._baseline_number(header_fields[3])
+    baseline_changed = new_baseline is not None and new_baseline != old_baseline
     _write_header_fields(ws, header_fields)
 
     row = find_row_for_session(ws, table_start_row, col_map, session_started)
     found = row is not None
     if found:
+        if baseline_changed:
+            ws.cell(row=row, column=col_map['baseline_weight_g'], value=new_baseline)
         if weight_g is not None:
             ws.cell(row=row, column=col_map['weight_g'], value=weight_g)
         if weight_after_g is not None:
@@ -1251,7 +1260,7 @@ def load_header_fields(subject):
     if sheet_name not in wb.sheetnames:
         return ['', '', '', '']
     ws = wb[sheet_name]
-    return [ws.cell(row=2 + i, column=2).value or '' for i in range(4)]
+    return [str(ws.cell(row=2 + i, column=2).value or '') for i in range(4)]
 
 
 # --- camera snippet: reads CameraRecorder's own live-frame JPEG export, never the growing video
@@ -1533,6 +1542,10 @@ class SessionRunnerWindow(QWidget):
         self._stop_timer = QTimer(self)
         self._stop_timer.timeout.connect(self._on_stop_check)
 
+        self._clock_timer = QTimer(self)
+        self._clock_timer.timeout.connect(self._update_session_clock)
+        self._clock_timer.start(1000)
+
     # --- UI ------------------------------------------------------------------------------------
 
     def _build_ui(self):
@@ -1728,6 +1741,9 @@ class SessionRunnerWindow(QWidget):
         # (see _prefill_baseline_weight()) -- leaving it untouched round-trips as a no-op, only
         # typing a new value actually changes it.
         self.baseline_weight_input = QLineEdit()
+        self.baseline_weight_input.setToolTip(
+            'Type a new value and Save to make it the baseline from this session on. Earlier '
+            "sessions keep their own baseline (the training log's Baseline (g) column).")
         weight_form.addRow('Baseline weight (g):', self.baseline_weight_input)
         self.weight_before_input = QDoubleSpinBox()
         self.weight_before_input.setRange(0, 100)
@@ -1782,7 +1798,15 @@ class SessionRunnerWindow(QWidget):
         self.plots_container_layout.addWidget(self.plots_placeholder_label)
         self.plots_container.setLayout(self.plots_container_layout)
         self.plots_scroll.setWidget(self.plots_container)
-        main_row.addWidget(self.plots_scroll, stretch=1)
+        # Elapsed / time left / water consumed, above the plots (outside their scroll area, so it
+        # stays in view). Ticks every second (_update_session_clock); the CSV poll refreshes the rest.
+        self.session_clock_label = QLabel('')
+        self.session_clock_label.setStyleSheet('font-size: 15px; font-weight: bold; padding: 4px;')
+        self._reset_session_clock()
+        plots_column = QVBoxLayout()
+        plots_column.addWidget(self.session_clock_label, stretch=0)
+        plots_column.addWidget(self.plots_scroll, stretch=1)
+        main_row.addLayout(plots_column, stretch=1)
 
         outer.addLayout(main_row, stretch=1)
         self.setLayout(outer)
@@ -2191,6 +2215,7 @@ class SessionRunnerWindow(QWidget):
         self._feeder = None
         self.session_data_label.setText(csv_path)
         self.summary_label.setText('Watching -- waiting for trial data...')
+        self._reset_session_clock()
 
         # Reset the camera/wheel/outcome panels immediately -- otherwise the PREVIOUS session's
         # own stale frame/plot would stay visible until the newly watched session's own first
@@ -2260,6 +2285,7 @@ class SessionRunnerWindow(QWidget):
             self._current_subject = summary['subject']
             self._current_session_started = summary['session_started']
 
+        self._read_session_clock(info, session_vals, summary)
         self._redraw_wheel_plot(real, protocol_name, session_vals)
 
         if protocol_name in _DASHBOARD_PROTOCOL_INFO and real:
@@ -2270,6 +2296,55 @@ class SessionRunnerWindow(QWidget):
                 self._feeder.feed_new_trials(real, session_ended=('SESSION-ENDED' in info))
             except Exception:
                 print(traceback.format_exc(), flush=True)
+
+    # --- session clock -------------------------------------------------------------------------
+
+    def _reset_session_clock(self):
+        self._clock_start = None    # epoch seconds
+        self._clock_cap_s = None
+        self._clock_end = None      # epoch seconds, once SESSION-ENDED is in
+        self._clock_water = None    # (consumed uL, delivered uL)
+        self._update_session_clock()
+
+    def _read_session_clock(self, info, session_vals, summary):
+        """ Start and cap: the task's SESSION_START_TIME / SESSION_CAP_S (host_clock, the same
+        clock its cap check uses). Sessions from before those VALs fall back to SESSION-STARTED,
+        with no cap known. """
+        start = _val_float({'vals': {}}, 'SESSION_START_TIME', session_vals)
+        if start is None:
+            started_dt = session_csv_parser.parse_datetime(info.get('SESSION-STARTED'))
+            start = (time.mktime(started_dt.timetuple()) + started_dt.microsecond / 1e6
+                     if started_dt is not None else None)
+        self._clock_start = start
+        self._clock_cap_s = _val_float({'vals': {}}, 'SESSION_CAP_S', session_vals)
+        ended_dt = session_csv_parser.parse_datetime(info.get('SESSION-ENDED'))
+        self._clock_end = (time.mktime(ended_dt.timetuple()) + ended_dt.microsecond / 1e6
+                           if ended_dt is not None else None)
+        if summary is not None and summary.get('consumed_volume_ul') is not None:
+            self._clock_water = (summary['consumed_volume_ul'], summary.get('delivered_volume_ul'))
+        self._update_session_clock()
+
+    def _update_session_clock(self):
+        if self._clock_start is None:
+            self.session_clock_label.setText('Elapsed --:--  |  Left --:--  |  Water consumed -- uL')
+            return
+        fmt = lambda sec: '{0:d}:{1:02d}'.format(int(sec) // 60, int(sec) % 60)
+        elapsed = max(0.0, (self._clock_end or time.time()) - self._clock_start)
+        parts = ['Elapsed {0}'.format(fmt(elapsed))]
+        if self._clock_cap_s is not None:
+            parts.append('Left {0} (cap {1:g} min)'.format(
+                fmt(max(0.0, self._clock_cap_s - elapsed)), self._clock_cap_s / 60.0))
+        else:
+            parts.append('Left ? (no cap logged)')
+        if self._clock_water is not None:
+            consumed, delivered = self._clock_water
+            parts.append('Water consumed {0:.0f} uL'.format(consumed)
+                         + (' of {0:.0f} delivered'.format(delivered) if delivered is not None else ''))
+        else:
+            parts.append('Water consumed -- uL')
+        if self._clock_end is not None:
+            parts.append('ENDED')
+        self.session_clock_label.setText('  |  '.join(parts))
 
     def _reset_wheel_axes(self):
         """ Clears the wheel panel and creates its persistent artists: the trace (one Line2D), the
@@ -2372,6 +2447,21 @@ class SessionRunnerWindow(QWidget):
         # _build_ui(); _write_header_fields() never overwrites an existing value with blank, so
         # this never touches those cells. Baseline weight is the only one this form can change.
         header_fields = ['', '', '', self.baseline_weight_input.text().strip()]
+        old_baseline = build_training_log._baseline_number(load_header_fields(subject)[3])
+        new_baseline = build_training_log._baseline_number(header_fields[3])
+        if header_fields[3] and new_baseline is None:
+            QMessageBox.warning(self, 'Baseline weight', "'{0}' isn't a number.".format(
+                header_fields[3]))
+            return
+        if new_baseline is not None and new_baseline != old_baseline:
+            if QMessageBox.question(
+                    self, 'New baseline weight',
+                    'Make {0:g} g the baseline for {1} from this session on?\n\nEarlier sessions '
+                    'keep their baseline ({2}), so their Weight % stays the same.'.format(
+                        new_baseline, subject,
+                        '{0:g} g'.format(old_baseline) if old_baseline is not None else 'none set'),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
         try:
             found = save_manual_fields(
                 subject, session_started,

@@ -717,6 +717,10 @@ COLUMNS = [
     ('weight_after_task_g', 'Weight after task (g)'),   # MANUAL, same treatment as weight_g
     ('weight_after_task_pct', 'Weight after task %'),   # formula, same treatment as weight_pct --
                                                          # references weight_after_task_g instead
+    ('baseline_weight_g', 'Baseline (g)'),   # MANUAL-like: the baseline in effect for this row,
+                                             # frozen once written; a new row takes the header's
+                                             # current Baseline weight. Both % columns divide by it,
+                                             # so changing the baseline never rewrites older rows.
     ('hand_watered', 'Water given by hand after task'), # MANUAL, TRUE/FALSE
     ('trial_count', 'Trials'),
     ('session_duration_min', 'Duration (min)'),   # first trial start -> last trial end
@@ -798,7 +802,7 @@ COLUMNS = [
     ('session_csv_path', 'Session data (local path)'),
     ('session_struct_path', 'Session struct (local path)'),
 ]
-_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered'}
+_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered', 'baseline_weight_g'}
 
 _HEADER_FIELD_LABELS = ['DOB', 'Sex', 'Strain', 'Baseline weight (g)']
 _BASELINE_WEIGHT_ROW = 2 + _HEADER_FIELD_LABELS.index('Baseline weight (g)')   # = 5
@@ -880,6 +884,7 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
     notes_col = col_map.get('notes')
     weight_after_col = col_map.get('weight_after_task_g')
     hand_watered_col = col_map.get('hand_watered')
+    baseline_col = col_map.get('baseline_weight_g')
     for row in range(table_start_row + 1, ws.max_row + 1):
         key_val = ws.cell(row=row, column=key_col).value
         if not key_val:
@@ -894,6 +899,8 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
                                      if weight_after_col else None),
             'hand_watered': (ws.cell(row=row, column=hand_watered_col).value
                               if hand_watered_col else None),
+            'baseline_weight_g': (ws.cell(row=row, column=baseline_col).value
+                                   if baseline_col else None),
         }
     return existing
 
@@ -911,7 +918,7 @@ def _carry_forward_manual_cells(member_key_set, existing):
         if old_keys < member_key_set:   # strict subset
             return old_manual, True
     return {'weight_g': None, 'notes': None, 'weight_after_task_g': None,
-            'hand_watered': None}, False
+            'hand_watered': None, 'baseline_weight_g': None}, False
 
 
 def _write_row(ws, row, col_map, row_data):
@@ -938,14 +945,24 @@ def _write_row(ws, row, col_map, row_data):
 
     # weight_pct/weight_after_task_pct are formulas (not hand-typed values), safe to refresh every
     # run regardless of whether the row is new or existing -- they only ever READ weight_g/
-    # weight_after_task_g + baseline, never write them.
+    # weight_after_task_g + this row's own Baseline (g), never write them.
+    baseline_col_letter = get_column_letter(col_map['baseline_weight_g'])
     for weight_key, pct_key in (('weight_g', 'weight_pct'),
                                  ('weight_after_task_g', 'weight_after_task_pct')):
         weight_col_letter = get_column_letter(col_map[weight_key])
         pct_cell = ws.cell(row=row, column=col_map[pct_key])
-        pct_cell.value = '=IFERROR({0}{1}/${2}${3},"")'.format(
-            weight_col_letter, row, _BASELINE_WEIGHT_COL_LETTER, _BASELINE_WEIGHT_ROW)
+        pct_cell.value = '=IFERROR({0}{1}/{2}{1},"")'.format(weight_col_letter, row,
+                                                               baseline_col_letter)
         pct_cell.number_format = '0.0%'
+
+
+def _baseline_number(value):
+    """ The header's Baseline weight cell as a number (it's hand-typed, so it may be text like
+    '24.5'); None when blank or not a number. """
+    try:
+        return float(value) if value not in (None, '') else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _write_section_header(ws, row, title, num_cols, fill_color):
@@ -965,6 +982,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
     existing = _read_existing_manual_cells(ws, table_start_row, old_col_map)
 
     groups = group_sessions(sessions)
+    current_baseline = _baseline_number(
+        ws[_BASELINE_WEIGHT_COL_LETTER + str(_BASELINE_WEIGHT_ROW)].value)
 
     row_dicts = []
     new_count = updated_count = 0
@@ -976,6 +995,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
         row['notes'] = manual.get('notes')
         row['weight_after_task_g'] = manual.get('weight_after_task_g')
         row['hand_watered'] = manual.get('hand_watered')
+        kept = manual.get('baseline_weight_g')
+        row['baseline_weight_g'] = kept if kept not in (None, '') else current_baseline
         if matched:
             updated_count += 1
         else:

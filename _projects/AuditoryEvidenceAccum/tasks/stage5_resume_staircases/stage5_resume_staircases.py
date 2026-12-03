@@ -414,6 +414,9 @@ print("Starting Stage 5 -- staircase active this session: {0} (response threshol
 # --- trial loop -----------------------------------------------------------------------------------
 
 session_start_time = host_clock.now()
+# for the dashboard's elapsed / time-left line (host_clock time, same as the cap check)
+my_bpod.register_value('SESSION_START_TIME', session_start_time)
+my_bpod.register_value('SESSION_CAP_S', VAR_SESSION_CAP_S)
 last_initiation_time = session_start_time
 session_reward_count = 0
 session_trial_count = 0

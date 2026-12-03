@@ -1495,6 +1495,16 @@ non-obvious design choices:
   task (g)`/`Notes`/`Water given by hand after task` (hand-typed per row) are now fields directly
   in the xlsx itself, since that's the one file already committed and synced; the script never
   overwrites a cell that's already been hand-filled.
+- **Baseline weight is per row since 2026-12-03** (`Baseline (g)` column). A new row takes the
+  header's current `Baseline weight (g)` and keeps it from then on (carried forward like the manual
+  columns), and both `%` formulas divide by the row's own cell, not `$B$5`. So a new baseline
+  (e.g. after a change in water schedule) applies from the session it's saved with onward, and
+  never rewrites older rows. The dashboard asks before saving a changed baseline. The first
+  rebuild after this change froze every existing row at the then-current header value.
+- **Dashboard top line** (above the plots): elapsed, time left and water consumed/delivered,
+  ticking every second. Start and cap come from the session VALs `SESSION_START_TIME`
+  (host_clock) and `SESSION_CAP_S`, registered by all 5 stages. Older sessions fall back to
+  `SESSION-STARTED` and show no time left.
 - **`Weight after task (g)`/`Weight after task %`/`Water given by hand after task`** — three
   columns added alongside the original `Weight (g)`/`Weight %` pair, same placement logic
   (clustered together, right after `Weight %`, pushing `Trials`/etc. down). `Weight after task (g)`
