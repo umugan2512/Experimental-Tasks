@@ -12,18 +12,17 @@ Two temporary aids fade on a fixed schedule, one step per QUALIFYING session (>=
 trials, abort rate < 30%, click-weight criterion met -- choice_regression.py):
     step   p_corr   click tail          lose-shift payoff without listening
      0      0.8     until crossing      ~64%
-     1      0.6     until crossing      ~62%
-     2      0.4     until crossing      ~58%
-     3      0.2     until crossing      ~55%
-     4      0       until crossing      50%
-     5      0       until DOT ONSET     50%     (silent during the response, as in Stage 4)
+     1      0.4     until crossing      ~58%
+     2      0.2     until DOT ONSET     ~55%    (silent during the response, as in Stage 4)
+(Shortened 2026-12-04 per instruction, from 0.8/0.6/0.4/0.2/0/0 with the tail until the crossing
+through step 4 and 2 qualifying sessions at step 5 to advance. A saved step 1 now means 0.4.)
 - Correction trials: after an error, the next trial repeats the same side with probability p_corr
   (fresh clicks). Otherwise -- and after every correct trial -- the side comes from the Hu debiaser.
 - Click tail: the train keeps playing after the 0.35s cue window, through delay and J1 and on
   through the response window until the crossing / response timeout / abort, so the sound is
   present at the moment of the turn and at reward.
-Two consecutive sessions with click-weight z < 1 step back one step. Advance to Stage 4 after 2
-consecutive qualifying sessions at step 5.
+Two consecutive sessions with click-weight z < 1 step back one step. Advance to Stage 4 after 1
+qualifying session at the last step (step 2).
 
 Reserve scaffold, an asymmetric threshold: if the criterion has never been met by the end of the
 4th session at step 0, the correct side needs 40% of the nominal turn and the wrong side 130%. It
@@ -31,15 +30,15 @@ fades to symmetric in 4 steps on the same qualifying-session rule, before step 1
 never met by session 8: flag the animal (check speaker lateralisation and level at head position).
 """
 
-FADE_P_CORR = (0.8, 0.6, 0.4, 0.2, 0.0, 0.0)
-FADE_TAIL = ('crossing', 'crossing', 'crossing', 'crossing', 'crossing', 'dot_onset')
+FADE_P_CORR = (0.8, 0.4, 0.2)
+FADE_TAIL = ('crossing', 'crossing', 'dot_onset')
 FADE_LAST_STEP = len(FADE_P_CORR) - 1
 
 QUALIFY_MIN_MAIN_TRIALS = 100
 QUALIFY_MAX_ABORT_RATE = 0.30
 LOW_Z = 1.0
 LOW_Z_SESSIONS_TO_STEP_BACK = 2
-ADVANCE_SESSIONS_AT_LAST_STEP = 2
+ADVANCE_SESSIONS_AT_LAST_STEP = 1
 
 RESERVE_TRIGGER_SESSIONS_AT_STEP0 = 4
 FLAG_SESSIONS = 8
@@ -56,7 +55,8 @@ DEFAULT_PROGRESS = {
     'criterion_ever_met': False,
     'asym_step': None,           # None = off; 0..ASYM_LAST_STEP-1 while the reserve scaffold runs
     'asym_used': False,          # the reserve scaffold triggers at most once
-    'step5_qualifying': 0,       # consecutive qualifying sessions at the last step
+    'step5_qualifying': 0,       # consecutive qualifying sessions at the LAST step (named when
+                                 # that was step 5; kept, it's in saved state files)
     'sessions_run': 0,
 }
 
@@ -64,11 +64,16 @@ DEFAULT_PROGRESS = {
 def p_corr(fade_step, asym_step=None):
     """ Correction-trial probability this session. While the asymmetric threshold runs, the fade
     holds at step 0. """
-    return FADE_P_CORR[0 if asym_step is not None else fade_step]
+    return FADE_P_CORR[0 if asym_step is not None else _clamp_step(fade_step)]
 
 
 def tail_mode(fade_step):
-    return FADE_TAIL[fade_step]
+    return FADE_TAIL[_clamp_step(fade_step)]
+
+
+def _clamp_step(fade_step):
+    """ A step saved under the longer pre-2026-12-04 schedule may be past the last step now. """
+    return min(int(fade_step), FADE_LAST_STEP)
 
 
 def asym_fractions(asym_step):
@@ -106,6 +111,7 @@ def end_session(progress, qualifies, z_click, criterion_met):
     z_click None (too few trials to fit) leaves the low-z streak unchanged. """
     p = dict(DEFAULT_PROGRESS)
     p.update(progress or {})
+    p['fade_step'] = _clamp_step(p['fade_step'])
     events = []
     at_step0_before = p['fade_step'] == 0 and p['asym_step'] is None and not p['criterion_ever_met']
     p['sessions_run'] += 1

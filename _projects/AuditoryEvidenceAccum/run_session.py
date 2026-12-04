@@ -213,14 +213,6 @@ _DASHBOARD_PROTOCOL_INFO = {
                          'aborted': 'Abort'},
         'crossed_outcomes': {'rewarded', 'incorrect'},
     },
-    'stage5_resume_staircases': {
-        'stage': 5,
-        'anchor_key': 'SM_SEND_TIME',
-        'threshold_key': 'RESPONSE_THRESHOLD_DEG',
-        'outcome_map': {'rewarded': 'Reward', 'incorrect': 'NoReward', 'no_movement': 'NoResponse',
-                         'aborted': 'Abort'},
-        'crossed_outcomes': {'rewarded', 'incorrect'},
-    },
 }
 
 _OUTCOME_STATE_NAME = {
@@ -229,7 +221,6 @@ _OUTCOME_STATE_NAME = {
                                     'withheld': ('NoRewardL', 'NoRewardR')},
     'stage3_tone_side_association': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
     'stage4_clicks_direction': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
-    'stage5_resume_staircases': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
 }
 
 _USER_SETTINGS_TEMPLATE = """SETTINGS_PRIORITY = 0
@@ -452,7 +443,7 @@ def discover_all_tasks():
     """ Every task script this project has under tasks/<name>/<name>.py -- for the New Setup
     dialog's Task dropdown (discover_stage_configs() only lists tasks an existing Setup already
     uses, not the raw set of available scripts, since a new Setup needs to be able to pick one that
-    isn't in use anywhere yet, e.g. stage5_resume_staircases before its first Setup exists). """
+    isn't in use anywhere yet). """
     results = []
     for path in sorted(glob.glob(os.path.join(_TASKS_DIR, '*', '*.py'))):
         name = os.path.splitext(os.path.basename(path))[0]
@@ -925,12 +916,6 @@ class PlotFeeder(object):
                             or session_vals.get('CLICK_LEVEL_ATTENUATED'))   # trial 1's pre-RUN VALs
         if click_attenuated is not None:
             session_status['click_attenuated'] = str(click_attenuated) == 'True'
-        # Stage 5 only -- STAIRCASE_ACTIVE is per-trial, STAIRCASE_ACTIVE_THIS_SESSION is the
-        # session-level fallback (see stage5_resume_staircases.py's own two registrations).
-        staircase_active = (first_trial_vals.get('STAIRCASE_ACTIVE')
-                             or session_vals.get('STAIRCASE_ACTIVE_THIS_SESSION'))
-        if staircase_active is not None:
-            session_status['staircase_active'] = staircase_active
         self.plots = wheel_shaping_plots.WheelShapingPlots(
             info['stage'], VAR_THRESHOLD_FINAL_DEG, prev_session_values=prev_session_values,
             session_status=session_status, embed=True)
@@ -938,6 +923,7 @@ class PlotFeeder(object):
         self._replay_prev_outcome = None
         self._replay_prev_side = None
         self._last_cue_onset = None   # CUE_ONSET_TIME, logged with the cue machine's trial
+        self._last_threshold_deg = None
 
     def feed_new_trials(self, trials, session_ended=False):
         """ Feeds every trial whose rows are complete, in order, exactly once. A poll can land while
@@ -974,7 +960,15 @@ class PlotFeeder(object):
         if outcome is None:
             return None   # 'unknown' -- no recognizable outcome states visited, nothing to plot
 
-        threshold_deg = _val_float(trial, info['threshold_key'], self.session_vals)
+        # A trial without its own value (the session's last one: Stage 3-4's per-trial VALs are
+        # registered before the next TRIAL row) keeps the last one seen, not the session's first --
+        # Stage 4's threshold staircases within a session since 2026-12-04.
+        threshold_deg = trial['vals'].get(info['threshold_key'])
+        threshold_deg = (_val_float(trial, info['threshold_key']) if threshold_deg is not None
+                         else self._last_threshold_deg)
+        if threshold_deg is None:
+            threshold_deg = _val_float(trial, info['threshold_key'], self.session_vals)
+        self._last_threshold_deg = threshold_deg
         magnitude_deg = (threshold_deg or 0.0) if outcome_raw in info['crossed_outcomes'] else 0.0
         anchor = _trial_anchor(trial, info, self.session_vals)
 
@@ -1019,7 +1013,7 @@ class PlotFeeder(object):
             if click_l is not None and click_r is not None:
                 kwargs['click_times_l'] = _click_times(click_l)
                 kwargs['click_times_r'] = _click_times(click_r)
-                # Stage 3 logs when the clicks stopped; Stages 4-5: the abort or the crossing
+                # Stage 3 logs when the clicks stopped; Stage 4: the abort or the crossing
                 stop = _val_float(trial, 'CLICK_STOP_S')
                 end_t = _val_float(trial, 'ABORT') or _val_float(trial, 'THRESHOLD_CROSSING_TIME')
                 if stop is None and end_t is not None and self._last_cue_onset is not None:

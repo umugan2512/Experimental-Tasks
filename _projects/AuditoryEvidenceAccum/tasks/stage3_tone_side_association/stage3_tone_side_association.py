@@ -3,7 +3,7 @@
 """
 training_protocol.md Revision 2, Stage 3 -- "tone-side association" (new stage, inserted ahead of
 what used to be Stage 3 -- see stage4_clicks_direction.py, pushed up to Stage 4 to make room, and
-stage5_resume_staircases.py, pushed up to Stage 5).
+stage5_resume_staircases.py, pushed up to Stage 5 and folded into Stage 4 on 2026-12-04).
 
 Aim: the click -> side association, from trial 1, with random sides and two temporary aids that
 fade on a fixed schedule (2026-11-11 spec A7; see _wheel_shaping_shared/stage3_scaffold.py). Every
@@ -12,7 +12,7 @@ within a block the last rewarded side predicts the next as well as the clicks do
 predictor wins (a win-stay/lose-shift agent scored 93-98% without listening), so overall accuracy
 couldn't show whether the association existed.
 
-  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stages 4/5.
+  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stage 4.
   - Correction trials (TRIAL_TYPE='correction'): after an error the next trial repeats the same side
     with probability P_CORR, with fresh clicks. They are left out of accuracy, the click-weight
     regression, the sub-chance stop and the debiaser's error rates, but count as choice history.
@@ -23,7 +23,8 @@ couldn't show whether the association existed.
     stops the HiFi; the state that ends the clicks sends the STOP (one per machine).
     CLICK_STOP_S / N_CLICKS_PLAYED log when it stopped and how many clicks played.
   - Fade schedule, one step per qualifying session (>= 100 responded main trials, abort rate < 30%,
-    click-weight criterion met): P_CORR 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5 then 'dot_onset'.
+    click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'dot_onset' (since
+    2026-12-04; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
     Two consecutive sessions with click-weight z < 1 step back one step. Persisted as
     'stage3_progress'.
   - Click-weight criterion (choice_regression.py), registered each session as CLICK_WEIGHT,
@@ -33,7 +34,7 @@ couldn't show whether the association existed.
     sessions before step 1. Uses threshold slots 0/1 (the steady +-4deg ones, which no state machine
     listens to -- quiescence is checked in Python). Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
-  - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step.
+  - Advance to Stage 4 after 1 qualifying session at the last step (2 in a row until 2026-12-04).
 
 Every other mechanic is unchanged from Stage 4: the quiescence hold, the in-trial wheel-excursion
 abort threshold, the 100-200ms delay, the dot choice period, reward/error/no-response handling, the
@@ -1262,7 +1263,7 @@ print("Next session: fade step {0} (correction trials p={1:.1f}, click tail unti
     stage3_scaffold.tail_mode(new_progress['fade_step']).replace('_', ' '),
     '' if new_progress['asym_step'] is None else ', asymmetric threshold step {0}'.format(
         new_progress['asym_step'])), flush=True)
-print("ADVANCE-READY ({0} consecutive qualifying sessions at the last step): {1}".format(
+print("ADVANCE-READY ({0} qualifying session(s) at the last step): {1}".format(
     stage3_scaffold.ADVANCE_SESSIONS_AT_LAST_STEP, "yes" if advance_ready else "no"), flush=True)
 if check_speakers:
     print("FLAG: click criterion never met in {0} Stage 3 sessions -- check speaker lateralisation "

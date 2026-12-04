@@ -2,14 +2,16 @@
 
 How five training parameters — movement/response threshold, ITI, cue/stimulus duration,
 cue-to-go delay, and hold-to-initiate (quiescence) — evolve within a session and carry across
-sessions, through Stages 1-5 (`stage1_wheel_shaping` … `stage5_resume_staircases`).
+sessions, through Stages 1-4 (`stage1_wheel_shaping` … `stage4_clicks_direction`). Stage 5
+(`stage5_resume_staircases`) was folded into Stage 4 on 2026-12-04 (per instruction): its
+response-threshold and hold staircases now run in Stage 4.
 
 All cross-session state lives in one JSON file per subject:
 `AuditoryEvidenceAccum/subjects/<subject_id>/wheel_shaping_state.json`, read/written by
 `session_state.StageState`. A key a later stage declares for the first time is seeded from its
 own default; a key already on disk from an earlier stage carries forward untouched until a stage
 that actually updates it runs. "Qualifying session" criteria differ by stage (see each section) —
-Stage 1/2 count every completed trial, Stages 3/4/5 count only `main` trials with a genuine L/R
+Stage 1/2 count every completed trial, Stages 3/4 count only `main` trials with a genuine L/R
 response (excluding warmup, aborts, and no-response trials).
 
 ## 1. Movement / response threshold
@@ -21,8 +23,8 @@ register a response.
 |---|---|---|
 | 1 | Fixed for the whole session. | Grows once per qualifying session (≥100 rewarded trials; same-day and Stopped sessions count too): `+0.02` fraction, ceiling `0.20` (Stage 2's own starting point). Starts at `0.10` (3.5°). |
 | 2 | Per-trial `ThresholdStaircase`: `+0.10` after 20 consecutive successes, `-0.10` after 5 consecutive failures. Success = a rewarded turn; a debiasing-withheld turn is a failure (since 2026-11-02, so an animal stuck on one side gets an easier threshold). A NoMovement trial is neutral since 2026-11-05 (`record_neutral()`): it resets the success streak but never counts toward a step-down, and leaves a failure streak running. Ceiling `1.0`, floor `0.20` (Stage 2's start, `VAR_THRESHOLD_FLOOR_FRACTION`). | Persists `threshold_fraction` + both streak counters every session, so a streak survives overnight. **Side-biased day → half the threshold next day** (since 2026-11-03): the first Stage 2 session of a day starts at half the saved threshold, with both streaks reset, if ≥ 20% (`VAR_BIAS_DAY_WITHHELD_TRIGGER`) of the previous Stage 2 day's turns were withheld (`session_csv_parser.previous_day_withheld()`). Runs once per day (`bias_day_checked`), saved immediately. VALs: `PREV_DAY_DATE`, `PREV_DAY_WITHHELD_FRACTION`, `THRESHOLD_BIAS_HALVED`, `THRESHOLD_START_BEFORE_HALVING_DEG`. **Day-start minimum 12.5°** (since 2026-11-05, `VAR_DAY_START_MIN_THRESHOLD_DEG`): the same once-a-day check raises a saved threshold below 12.5° up to it (streaks reset, `THRESHOLD_DAY_START_RAISED`), biased day or not, and halving never goes below it. Not applied on a subject's first Stage 2 day (no previous Stage 2 day: Stage 1's 7° hand-off stands). **Both only on a subject's first 3 Stage 2 days** (since 2026-11-06, `VAR_DAY_START_RULE_DAYS`, `session_csv_parser.protocol_days_before()`, VAL `STAGE2_DAY_NUMBER`); **From day 4 on, a day steps up** (since 2026-11-09): never halved, the first session starts at max(saved threshold, the previous day's peak `THRESHOLD_DEG`) + `DAY_START_STEP_FRACTION` (0.10 = 3.5°), ceiling 1.0, streaks reset (`later_day_start_fraction()`, `day_max_threshold_deg()`; VALs `PREV_DAY_MAX_THRESHOLD_DEG`, `THRESHOLD_DAY_START_STEPPED`). The within-session floor stays `0.20` (7°). |
-| 3 / 4 | Frozen — read once at session start, never updated. Stage 3's reserve asymmetric threshold (see "Stage 3" below) scales it per side for a few sessions. | Passthrough only. If a subject somehow skipped Stage 2, Stages 3/4/5 all fall back to `staircase.THRESHOLD_FRACTION_DEFAULT` = `1.0` (one fallback since 2026-11-11; Stage 5 used to use 0.45). |
-| 5 | Resumes the *same* `ThresholdStaircase` mechanism as Stage 2, continuing from whatever Stage 2/4 left persisted — but only on sessions where Tag B's selector (below) picks `'response'`; otherwise frozen for that whole session. | Target for advancement is `0.90` (`STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION`), **not** the staircase's own `1.0` ceiling — the staircase can still step past 0.90, advancement just stops requiring it to. |
+| 3 | Frozen — read once at session start, never updated. Stage 3's reserve asymmetric threshold (see "Stage 3" below) scales it per side for a few sessions. | Passthrough only. If a subject somehow skipped Stage 2, Stages 3/4 fall back to `staircase.THRESHOLD_FRACTION_DEFAULT` = `1.0`. |
+| 4 | **Since 2026-12-04** (Stage 5 folded into Stage 4, per instruction): the *same* `ThresholdStaircase` as Stage 2, every session, continuing from whatever Stage 2 left: `+0.10` per 20 responses in a row (correct or not), `-0.10` per 5 trials in a row without one (NoResponse, MovedBeforeDot, DotTimeout; cue aborts don't count either way). Re-armed between trials (inside `stream.paused()`) when it moves; the dot gain follows it. `RESPONSE_THRESHOLD_DEG` per trial. Until 2026-12-04 it was frozen in Stage 4 and ran in Stage 5 on alternate sessions (Tag B). | Persists `threshold_fraction` + both streak counters. Target `0.90` (`STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION`), **not** the staircase's own `1.0` ceiling — it can still step past 0.90. |
 
 ## 2. ITI (inter-trial interval)
 
@@ -32,8 +34,8 @@ fixed windows — see "Punishment and error/abort ITIs" below.)
 | Stage | Within-session | Across-session |
 |---|---|---|
 | 1 | Fixed `0.5s`. | Never changes. |
-| 2 | Fixed for the whole session. | Grows once per qualifying session (≥100 rewarded trials; same-day and Stopped sessions count too): `+0.1s`, ceiling `1.5s`. |
-| 3 / 4 / 5 | **Fixed `VAR_ITI_S = 1.5s`** (Stage 2's final value), error ITI fixed `4.0s` (since 2026-11-11, spec A2). The Stage 3/4 staircase (1.5 → 3.0s on correct streaks) is gone: it cut the reward rate for good performance and shrank the error/correct contrast from 2.7× toward 1.33× while direction was being learned. | Read only: a saved `iti_s` above 1.5s (from that ramp) is registered as `ITI_RESET_FROM_S`. Stages 3-5 never write `iti_s` or its streak counters (Stage 1/2 own them). |
+| 2 | Fixed for the whole session. | Grows once per qualifying session (≥100 rewarded trials; same-day and Stopped sessions count too): `+0.3s` since 2026-12-04 (per instruction; `+0.1s` before), ceiling `1.5s`. |
+| 3 / 4 | **Fixed `VAR_ITI_S = 1.5s`** (Stage 2's final value), error ITI fixed `7.0s` (since 2026-11-19 in Stage 3, 2026-12-04 in Stage 4; `4.0s` from 2026-11-11, spec A2). The Stage 3/4 staircase (1.5 → 3.0s on correct streaks) is gone: it cut the reward rate for good performance and shrank the error/correct contrast from 2.7× toward 1.33× while direction was being learned. | Read only: a saved `iti_s` above 1.5s (from that ramp) is registered as `ITI_RESET_FROM_S`. Stages 3-4 never write `iti_s` or its streak counters (Stage 1/2 own them). |
 
 The correct-trial ITI starts at the first lick: `Consumption` ends on the first `Port1In` or after
 3.0s. Harmless for training, but ITI-locked analyses must use the logged state times.
@@ -45,7 +47,7 @@ The auditory click-train duration.
 | Stage | Within-session | Across-session |
 |---|---|---|
 | 1 / 2 | No auditory stimulus. | — |
-| 3 / 4 / 5 | **Fixed `0.35s`** (`staircase.CUE_DURATION_S`, since 2026-11-11, spec A6/B3): Ott et al. 2024's stimulus duration, ~7 clicks at 20Hz instead of 5. The Stage 3/4 cue staircase (0.25 → 2.0s) is gone: it added a second change while direction was being learned, and with one-sided clicks only added same-side clicks. Every trial's train has at least one click on its side inside the window (`click_train_v2.draw_trial_clicks_with_cue()`, `STIM_RESAMPLES` when it redrew). Stage 3's train keeps playing after the window (the click tail, see "Stage 3" below). | Read only: a saved `stim_duration_s` other than 0.35s is registered as `STIM_DURATION_RESET_FROM_S`; never written. Cue extension is its own stage (6, not built). |
+| 3 / 4 | **Fixed `0.35s`** (`staircase.CUE_DURATION_S`, since 2026-11-11, spec A6/B3): Ott et al. 2024's stimulus duration, ~7 clicks at 20Hz instead of 5. The Stage 3/4 cue staircase (0.25 → 2.0s) is gone: it added a second change while direction was being learned, and with one-sided clicks only added same-side clicks. Every trial's train has at least one click on its side inside the window (`click_train_v2.draw_trial_clicks_with_cue()`, `STIM_RESAMPLES` when it redrew). Stage 3's train keeps playing after the window (the click tail, see "Stage 3" below). | Read only: a saved `stim_duration_s` other than 0.35s is registered as `STIM_DURATION_RESET_FROM_S`; never written. Cue extension is its own stage (6, not built). |
 
 ## 4. Cue-to-go delay ("Tag A", `DelayPeriod`)
 
@@ -54,7 +56,7 @@ The gap between the cue ending and the response window opening.
 | Stage | Within-session | Across-session |
 |---|---|---|
 | 1 / 2 | N/A — no cue, no delay period. | — |
-| 3 / 4 / 5 | Fresh uniform random draw every trial, `[0.1s, 0.2s]`. **Not staircased at all.** | No persisted state — nothing to carry. |
+| 3 / 4 | Fresh uniform random draw every trial, `[0.1s, 0.2s]`. **Not staircased at all.** | No persisted state — nothing to carry. |
 
 Comment in code: "staircased 0-750ms only from Stage 7 onward, not built here." There is no
 delay-staircase class anywhere in this codebase yet.
@@ -73,15 +75,15 @@ on a bound. VALs: `QUIESCENCE_DUR_S` (the drawn hold), `QUIESCENCE_SCALE_S` (q).
 |---|---|---|
 | 1 | Fixed `0.1s` (100ms). | Never changes. |
 | 2 | Fixed `0.1s` **until** a one-way latch unlocks it: the first time, within any Stage 2 session, the movement-threshold staircase (§1) steps *up* at least once (checked every trial, not just start-vs-end of session — a session that steps up and later back down still counts). Once unlocked, that same session still runs on the fixed 0.1s; staircasing begins the **next** session. | Persists `quiescence_unlocked` (one-way, never reset), and once unlocked, persists `quiescence_s` + both streak counters. |
-| 2 (post-unlock) / 3 / 4 | Per-trial `QuiescenceStaircase`: `+0.025s` after 20 consecutive clean holds (zero resets), `-0.025s` after 5 consecutive holds with at least one reset. Floor `0.1s`, **ceiling `0.25s` in Stages 2-4** (`STAGE234_QUIESCENCE_CEILING_S`, spec B10: one new demand per stage, so q can't climb while the click → side rule is learned). | Continuous across Stage 2 → 3 → 4 once unlocked — one ramp, not three. A subject that somehow skips Stage 2 entirely falls back to the fixed `0.1s` in Stage 3/4 rather than crashing. |
-| 5 | Continues the *same* persisted staircase up to the IBL ceiling **`0.55s`** (`QUIESCENCE_CEILING_S`). Only advances on sessions where Tag B's selector picks `'quiescence'`; frozen otherwise. 0.25 → 0.55s is 12 steps, at least 240 clean initiations. | At final values the enforced stillness is ≈ 0.55 (quiescence) + 2.75 (cue + delay, Stages 6-7) + 0.15 (J1) ≈ 3.45s. |
+| 2 (post-unlock) / 3 | Per-trial `QuiescenceStaircase`: `+0.025s` after 20 consecutive clean holds (zero resets), `-0.025s` after 5 consecutive holds with at least one reset. Floor `0.1s`, **ceiling `0.25s` in Stages 2-3** (`STAGE234_QUIESCENCE_CEILING_S`, spec B10: one new demand per stage, so q can't climb while the click → side rule is learned). | Continuous across Stage 2 → 3 → 4 once unlocked — one ramp, not three. A subject that somehow skips Stage 2 entirely falls back to the fixed `0.1s` in Stage 3/4 rather than crashing. |
+| 4 | **Since 2026-12-04** (per instruction, Stage 5 folded in): the *same* persisted staircase, every session, up to the IBL ceiling **`0.55s`** (`STAGE4_QUIESCENCE_CEILING_S`): `+0.025s` per **10** consecutive clean holds (`STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP`), and it **never steps down** — a broken hold only restarts the count (`step_down=False`). 0.25 → 0.55s is 12 steps, at least 120 clean holds. (Until 2026-12-04: 0.25s cap in Stage 4; Stage 5 ran 20-up/5-down to 0.55s on alternate sessions.) | At final values the enforced stillness is ≈ 0.55 (quiescence) + 2.75 (cue + delay, Stages 6-7) + 0.15 (J1) ≈ 3.45s. |
 
 **The dot-onset jitter J1 (0.1-0.2s) is added on top of this, and is part of the hold
 requirement, not a separate delay after it** (since 2026-10-22). The dot may only appear after
 quiescence, and the wheel is zeroed the moment it does:
 - Stage 1/2: the actual per-trial hold is `quiescence + J1` (`QUIESCENCE_HOLD_S`). The dot appears
   the instant the trial's first state starts.
-- Stage 3/4/5: J1 is a native `DotOnsetDelay` state at the end of the cue machine, guarded by the
+- Stage 3/4: J1 is a native `DotOnsetDelay` state at the end of the cue machine, guarded by the
   same wheel-abort thresholds as the cue/delay.
 
 The staircased value above, and the `n_breaks == 0` clean-hold criterion, are unchanged: in Stage
@@ -94,11 +96,9 @@ was 0.4–0.9s), one window for both outcomes, from one constant
 first few hundred ms after the crossing. Logged: `DOT_DISAPPEAR_JITTER_S` (drawn) and
 `DOT_CLEAR_TIME` (painted); the audit checks the painted offset lands within 50ms of the draw.
 
-**Tag B (Stage 5 only)**: at most one of {movement/response threshold, quiescence} may advance
-in any given Stage 5 session — `select_stage5_staircase_to_tighten()` picks whichever is
-furthest (as a normalized 0-1 fraction) from its own final value, tie-breaking by alternating
-away from the previous session's pick (persisted as `stage5_last_staircase_advanced`). The
-*inactive* one is fully frozen that session — its counters don't move either.
+**Tag B is gone** (2026-12-04): Stage 5 allowed only one of {response threshold, quiescence} to
+tighten per session. With Stage 5 folded into Stage 4, both staircases run in every Stage 4
+session (per instruction).
 
 ## Side-bias withholding (Stage 2 only)
 
@@ -106,7 +106,7 @@ away from the previous session's pick (persisted as `stage5_last_staircase_advan
 movement directions (rewarded or withheld turns; no-movement trials don't count), recency-weighted
 (half-Gaussian, `DIRECTION_RATIO_SIGMA = 8`, so ~10 effective trials, plus 2 neutral
 pseudo-trials). Outside 30-70%, reward is withheld on the over-used side. From a balanced history
-a same-side run is withheld after ~6 turns. Stage 1 and Stages 3-5 don't use it.
+a same-side run is withheld after ~6 turns. Stage 1 and Stages 3-4 don't use it.
 
 | Within-session | Across-session |
 |---|---|
@@ -117,7 +117,7 @@ that session, so UM001 (`20261102-160353`) got 22/22 left turns rewarded. The fl
 ratio then let UM001 (`20261102-161142`) oscillate between long runs (R×31, L×29, …), each
 rewarded for ~16 trials before the ratio left the band.
 
-## Side debiasing (Stages 3-5)
+## Side debiasing (Stages 3-4)
 
 Hu et al. (2009), `debiasing.HuDebiaser` (since 2026-11-11, spec B2; replaced "after an error,
 re-present the same side with p = 0.80", which paid a lose-shift animal 62% without listening):
@@ -129,7 +129,7 @@ re-present the same side with p = 0.80", which paid a lose-shift animal 62% with
 
 | Within-session | Across-session |
 |---|---|
-| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. The abort re-offer (same side again, `TRIAL_TYPE='repeat'`) is separate and stays. VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-5. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
+| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. The abort re-offer (same side again, `TRIAL_TYPE='repeat'`) is separate and stays. VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-4. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
 
 ## Stage 3: fading scaffolds (since 2026-11-11, spec A7)
 
@@ -141,15 +141,16 @@ abort rate < 30%, click-weight criterion met (`stage3_scaffold.py`).
 | Step | `P_CORR` (correction trials) | Click tail until |
 |---|---|---|
 | 0 | 0.8 | the crossing / timeout / abort |
-| 1 | 0.6 | same |
-| 2 | 0.4 | same |
-| 3 | 0.2 | same |
-| 4 | 0 | same |
-| 5 | 0 | dot onset (silent response, as in Stage 4) |
+| 1 | 0.4 | same |
+| 2 | 0.2 | dot onset (silent response, as in Stage 4) |
+
+Shortened on 2026-12-04 (per instruction) from 0.8/0.6/0.4/0.2/0/0 (tail until the crossing through
+step 4, 2 qualifying sessions at step 5). A saved step keeps its number, so UM001's step 1 went
+from 0.6 to 0.4; a saved step past 2 is clamped to 2.
 
 | Within-session | Across-session |
 |---|---|
-| After an error the next trial repeats the side with p = `P_CORR`, fresh clicks (`TRIAL_TYPE='correction'`); correction trials are left out of accuracy, the regression, the sub-chance stop and the debiaser. The click train (generated for cue + delay + J1 + response window, ≈5.75s) keeps playing until the state that ends the response sends the HiFi STOP (`CueComplete` no longer does); `CLICK_STOP_S`, `N_CLICKS_PLAYED`, `N_CLICKS_CUE_L/R` (0.35s window). VALs `FADE_STEP`, `P_CORR`, `CLICK_TAIL_MODE`, `ASYM_STEP`. | `stage3_progress`: +1 step per qualifying session; 2 consecutive sessions with click z < 1 step back one; advance to Stage 4 after 2 consecutive qualifying sessions at step 5 (`STAGE3_QUALIFYING`, `FADE_STEP_NEXT`, `STAGE3_ADVANCE_READY`). **Reserve, asymmetric threshold**: never met the criterion by the end of session 4 at step 0 → the correct turn needs 40% of the threshold and the wrong turn 130%, fading to symmetric over 4 qualifying sessions (0.40/0.55/0.70/0.85, 1.30/1.225/1.15/1.075) before step 1; once only. Still never met by session 8: `STAGE3_FLAG_CHECK_SPEAKERS` (check speaker lateralisation and level at head position). |
+| After an error the next trial repeats the side with p = `P_CORR`, fresh clicks (`TRIAL_TYPE='correction'`); correction trials are left out of accuracy, the regression, the sub-chance stop and the debiaser. The click train (generated for cue + delay + J1 + response window, ≈5.75s) keeps playing until the state that ends the response sends the HiFi STOP (`CueComplete` no longer does); `CLICK_STOP_S`, `N_CLICKS_PLAYED`, `N_CLICKS_CUE_L/R` (0.35s window). VALs `FADE_STEP`, `P_CORR`, `CLICK_TAIL_MODE`, `ASYM_STEP`. | `stage3_progress`: +1 step per qualifying session; 2 consecutive sessions with click z < 1 step back one; advance to Stage 4 after 1 qualifying session at step 2 (`STAGE3_QUALIFYING`, `FADE_STEP_NEXT`, `STAGE3_ADVANCE_READY`). **Reserve, asymmetric threshold**: never met the criterion by the end of session 4 at step 0 → the correct turn needs 40% of the threshold and the wrong turn 130%, fading to symmetric over 4 qualifying sessions (0.40/0.55/0.70/0.85, 1.30/1.225/1.15/1.075) before step 1; once only. Still never met by session 8: `STAGE3_FLAG_CHECK_SPEAKERS` (check speaker lateralisation and level at head position). |
 
 ## Click-weight criterion (Stages 3 and 4)
 
@@ -160,7 +161,7 @@ never-wrong animal gets a finite weight. Met if b_click > 0, z ≥ 3 and b_click
 `CLICK_WEIGHT_N`, `CLICK_CRITERION_MET`. Stage 4 now advances on > 70% correct, abort rate < 20%
 **and** the criterion, 3 sessions in a row.
 
-## Warm-up (Stages 3-5)
+## Warm-up (Stages 3-4)
 
 At least 20 trials, then until the last 10 are ≥ 85% correct with ≤ 10 points between left and
 right accuracy (over the last 20), at most 60 (`staircase.WarmupGate`, since 2026-11-11, spec B7,
@@ -184,7 +185,7 @@ Whichever comes first ends the session. The 1.5 mL daily water cap was removed o
 `DAY_WATER_CONSUMED_UL`, `WATER_CONSUMED_EARLIER_TODAY_UL`); older sessions may show
 `SESSION_END_REASON=water_cap`.
 
-## Session stops (Stages 3-5)
+## Session stops (Stages 3-4)
 
 Whichever comes first ends the session (`SESSION_END_REASON` in brackets):
 
@@ -215,16 +216,17 @@ didn't help and hindered), and its error ITI is **7.0s** (was 4.0s); aborts stil
 ITI, so 7.0s too. `AbortPunish`/`ErrorPunish` stay in the machine as 0s states that send
 SoftCode 3, the outcome marker the next trial's ITI audio upload waits for. `ERROR_FLASH_S`
 is registered as 0 and `INCORRECT_ITI_S` as 7.0 (training-log columns `Error flash (s)`,
-`Error ITI (s)`). Stages 4/5 keep the 0.5s flash and the 4.0s ITI. The bullets below describe
-Stages 4/5, and Stage 3 before 2026-11-19.
+`Error ITI (s)`). **Stage 4 has the same since 2026-12-04** (per instruction): no flash, 7.0s error
+and abort ITI. No built stage flashes any more. The bullets below describe Stage 4 before
+2026-12-04 and Stage 3 before 2026-11-19; the flash code is still there behind `VAR_PUNISH_FLASH`.
 
-- **Wrong-direction wheel turn** (Stages 3/4/5 only — Stages 1/2 have no correct-side concept at
+- **Wrong-direction wheel turn** (Stages 3/4 only — Stages 1/2 have no correct-side concept at
   all): `ErrorConsumption` → `ErrorPunish` (0.5s flash) → `IncorrectITI` (fixed
   `VAR_INCORRECT_ITI_S = 4.0s`). Since 2026-11-11 (spec B8) `ErrorConsumption` lasts a per-trial
   U(0.7, 1.0)s (`ERROR_FLASH_DELAY_S`) and a lick no longer ends it: the flash used to come at the
   first lick or 0.5s, locked to lick onset and overlapping J2. 0.7s is 100ms after the latest dot
   offset.
-- **Mid-cue wheel-movement abort** (Stages 3/4/5 only): `WheelAbort` → `AbortPunish` (0.5s
+- **Mid-cue wheel-movement abort** (Stages 3/4 only): `WheelAbort` → `AbortPunish` (0.5s
   flash) → `AbortITI` = `VAR_INCORRECT_ITI_S` (4.0s, since 2026-11-11, spec A4; was 1–2s, which
   made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. The same side is
   re-offered with fresh clicks (`TRIAL_TYPE='repeat'`).
@@ -243,10 +245,11 @@ countdown on every session run, and Stage 5's quiescence gate already met on its
 (Stages 2-4 now stop at 0.25s).
 
 - **Qualifying-session criteria are not uniform**: Stage 1/2 count every completed trial; Stage
-  3/4/5 count only `main` trials with a genuine L/R response. The number of consecutive qualifying
-  sessions required to advance also differs: 2 (Stage 1), human-judgment-call (Stage 2 — no
-  automatic "advance-ready" check exists), 2 at the last fade step (Stage 3), 3 (Stage 4), 2
-  (Stage 5).
+  3/4 count only `main` trials with a genuine L/R response. The number of qualifying sessions
+  required to advance also differs: 2 (Stage 1), human-judgment-call (Stage 2 — no automatic
+  "advance-ready" check exists), 1 at the last fade step (Stage 3), 1 (Stage 4, the last built
+  stage; `STAGE4_ADVANCE_READY`). Stage 4's qualifying session also needs the response threshold
+  at 90% and the hold at 0.55s.
 - **Stage 3's click tail is a ≈5.75s stereo buffer at 192kHz (~4.4MB per trial)**, loaded between
   machines. Not yet measured on the rig: check it fits `hifi.max_samples_per_waveform` and time
   the load before the first animal runs Stage 3.

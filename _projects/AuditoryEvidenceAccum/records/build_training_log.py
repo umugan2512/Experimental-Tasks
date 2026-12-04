@@ -79,7 +79,7 @@ import session_struct_export  # noqa: E402
 import staircase               # noqa: E402
 
 _SIMPLE_GATES_PROTOCOLS = ('stage2_threshold_staircase', 'stage3_tone_side_association',
-                            'stage4_clicks_direction', 'stage5_resume_staircases')
+                            'stage4_clicks_direction')
                            # which protocols have an auto-checkable advancement-gate function
                            # worth computing -- see _compute_simple_gates_met()'s own per-protocol
                            # dispatch (each of these uses a DIFFERENT staircase.py
@@ -111,6 +111,7 @@ SESSION_VAL_FIELDS = [
     ('win_stay_weight', 'WIN_STAY_WEIGHT', 'num', 'last'),
     ('click_criterion_met', 'CLICK_CRITERION_MET', 'str', 'last'),
     ('advance_ready', 'STAGE3_ADVANCE_READY', 'str', 'last'),
+    ('stage4_done', 'STAGE4_ADVANCE_READY', 'str', 'last'),
     ('warmup_exit_reason', 'WARMUP_EXIT_REASON', 'str', 'first'),
     ('p_right_target_end', 'P_RIGHT_TARGET', 'num', 'last'),
     ('iti_reset_from_s', 'ITI_RESET_FROM_S', 'num', 'first'),
@@ -134,8 +135,6 @@ STATE_KEY_COLUMNS = {
     'click_attenuation_sessions_remaining': 'click_level_attenuated',
     'stage3_progress': 'fade_step_next',
     'stage4_sessions_history': 'simple_gates_met',
-    'stage5_sessions_history': 'simple_gates_met',
-    'stage5_last_staircase_advanced': 'staircase_advanced_this_session',
     'hu_debias_history': 'p_right_target_end',
     'consecutive_successes': None,
     'consecutive_failures': None,
@@ -172,7 +171,7 @@ def _session_val_fields(trials, session_vals):
 def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_ratio_end,
                                accuracy_aos, abort_rate, response_threshold_end_deg,
                                threshold_final_deg, quiescence_end_s, click_criterion_met=False,
-                               stage3_qualifying=None):
+                               stage3_qualifying=None, stage4_gates_met=None):
     """ Dispatches to whichever staircase.py gate-check function matches this protocol -- each of
     _SIMPLE_GATES_PROTOCOLS uses a genuinely different function/signature (Stage 2's is
     deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4/5's
@@ -188,14 +187,14 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
     if protocol_name == 'stage3_tone_side_association':
         return stage3_qualifying   # registered by the task (STAGE3_QUALIFYING) since 2026-11-11
     if protocol_name == 'stage4_clicks_direction':
+        if stage4_gates_met is not None:
+            return stage4_gates_met   # registered by the task (STAGE4_GATES_MET) since 2026-12-04
+        # Older sessions had no staircases in Stage 4 (Stage 5 ran them until 2026-12-04): judged
+        # on the rest of the gate, as they were then.
         return staircase.stage4_gates_met(accuracy_aos or 0.0, abort_rate or 0.0, trial_count,
-                                          click_criterion_met=click_criterion_met)
-    if protocol_name == 'stage5_resume_staircases':
-        if response_threshold_end_deg is None or quiescence_end_s is None:
-            return None
-        response_frac = response_threshold_end_deg / threshold_final_deg
-        return staircase.stage5_gates_met(response_frac, quiescence_end_s, accuracy_aos or 0.0,
-                                           abort_rate or 0.0, trial_count)
+                                          click_criterion_met=click_criterion_met,
+                                          response_threshold_fraction=1.0,
+                                          quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
     return None
 
 
@@ -336,8 +335,6 @@ def summarize_session(path, parsed=None):
     click_level_attenuated = (_click_level_attenuated_raw == 'True'
                                if _click_level_attenuated_raw is not None else None)
     session_water_ul = session_csv_parser.find_val_backward(trials, session_vals, 'SESSION_WATER_UL')
-    staircase_advanced_this_session = session_csv_parser.find_val_str_backward(
-        trials, session_vals, 'STAIRCASE_ACTIVE_THIS_SESSION')
     git_commit = session_csv_parser.find_val_str_backward(trials, session_vals, 'GIT_COMMIT')
     target_spl_db = session_csv_parser.find_val_backward(trials, session_vals, 'TARGET_SPL_DB')
     left_freq_hz = session_csv_parser.find_val_backward(trials, session_vals, 'LEFT_FREQ_HZ')
@@ -358,10 +355,12 @@ def summarize_session(path, parsed=None):
     _stage3_qualifying_raw = session_csv_parser.find_val_str_backward(
         trials, session_vals, 'STAGE3_QUALIFYING')
     stage3_qualifying = (_stage3_qualifying_raw == 'True') if _stage3_qualifying_raw is not None else None
+    _stage4_gates_raw = session_csv_parser.find_val_str_backward(trials, session_vals, 'STAGE4_GATES_MET')
+    stage4_gates_met = (_stage4_gates_raw == 'True') if _stage4_gates_raw is not None else None
     simple_gates_met = _compute_simple_gates_met(
         protocol_name, len(trials), iti_end_s, direction_ratio_end, accuracy_aos, abort_rate,
         response_threshold_end_deg, threshold_final_deg, quiescence_end_s, click_criterion_met,
-        stage3_qualifying)
+        stage3_qualifying, stage4_gates_met)
 
     started_dt = session_csv_parser.parse_datetime(session_started)
     ended_dt = session_csv_parser.session_end_datetime(info, started_dt, session_duration_s)
@@ -422,7 +421,6 @@ def summarize_session(path, parsed=None):
         'warmup_trial_count': warmup_trial_count,
         'repeat_trial_count': repeat_trial_count,
         'session_water_ul': session_water_ul,
-        'staircase_advanced_this_session': staircase_advanced_this_session,
         'git_commit': git_commit,
         'target_spl_db': target_spl_db,
         'left_freq_hz': left_freq_hz,
@@ -668,7 +666,6 @@ def combine_group(group):
         'warmup_trial_count': sum(s['warmup_trial_count'] for s in group),
         'repeat_trial_count': sum(s['repeat_trial_count'] for s in group),
         'session_water_ul': sum(water_vals) if water_vals else None,
-        'staircase_advanced_this_session': last['staircase_advanced_this_session'],
         'git_commit': last['git_commit'],
         'target_spl_db': last['target_spl_db'],
         'left_freq_hz': last['left_freq_hz'],
@@ -752,7 +749,7 @@ COLUMNS = [
     ('withheld_pct', 'Withheld % (Stage 2)'),
     ('quiescence_scale_start_s', 'Quiescence scale start (s)'),
     ('quiescence_scale_end_s', 'Quiescence scale end (s)'),
-    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4/5 (whole
+    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4 (whole
                                                  # criterion) -- see _compute_simple_gates_met()
     # Stage 3/4/5 only, below -- every cross-session-varying value those protocols' own task
     # scripts track, so the training log has a column for each without opening a session struct.
@@ -784,11 +781,11 @@ COLUMNS = [
     ('win_stay_weight', 'Win-stay weight'),
     ('click_criterion_met', 'Click criterion met'),
     ('advance_ready', 'Advance ready (Stage 3)'),
+    ('stage4_done', 'Done (Stage 4)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),
     ('session_water_ul', 'Session Water (uL)'),
-    ('staircase_advanced_this_session', 'Staircase Advanced (Stage 5)'),
     ('git_commit', 'Git Commit'),
     ('target_spl_db', 'Target SPL (dB)'),
     ('hifi_sampling_rate_hz', 'HiFi rate (Hz)'),

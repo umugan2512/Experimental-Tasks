@@ -721,10 +721,12 @@ Durable facts/gotchas from building this:
 `training_protocol.md` (in `_projects/docs_local/design_docs/`, alongside
 `mouse_auditory_accumulation_paradigm.md` — gitignored, local-machine-only, see "Local project
 data" above) is the full staged training curriculum (Part 4: Stage 1 through Stage 8) for the
-wheel-turn/dot variant of the evidence-accumulation task. **Five stages are built**, each its own
+wheel-turn/dot variant of the evidence-accumulation task. **Four stages are built**, each its own
 task folder under `_projects/AuditoryEvidenceAccum/tasks/` — the **real** project, not `Tests/`:
 `stage1_wheel_shaping`, `stage2_threshold_staircase`, `stage3_tone_side_association`,
-`stage4_clicks_direction`, `stage5_resume_staircases`. `Tests/` stays what it always was
+`stage4_clicks_direction`. **`stage5_resume_staircases` was folded into Stage 4 and deleted on
+2026-12-04** (per instruction; no Stage 5 session was ever recorded); older text below that says
+"Stages 3-5" or "Stage 5" describes what is now Stage 4. `Tests/` stays what it always was
 (bench-test/dry-run scripts, `full_protocol_lookback_test.py` etc.) and is untouched by this work;
 `AuditoryEvidenceAccum` is where actual animal training happens. **Stage 3 (tone/side association)
 was inserted after the other four already existed, shifting the two downstream stages up by one** —
@@ -733,6 +735,16 @@ and means today's `stage4_`/`stage5_` files. Stage 1 and 2 still have no auditor
 correct-side concept, or error condition (those start at Stage 3), but the dot **is** coupled to the
 wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curriculum).
 
+- **2026-12-04 speed-ups (per instruction)** -- details in `parameter_progression.md`:
+  - Stage 2's ITI grows +0.3s per qualifying session (was +0.1s), ceiling 1.5s.
+  - Stage 3's fade is 0.8 → 0.4 → 0.2 (`stage3_scaffold.FADE_P_CORR`), the click tail stopping at
+    dot onset at 0.2, and 1 qualifying session at 0.2 marks it advance-ready. A saved `fade_step`
+    keeps its number (UM001's 1 went from 0.6 to 0.4); a step past 2 is clamped.
+  - Stage 4 = old Stage 4 + Stage 5: error and abort ITI 7.0s and no flash (as Stage 3); the
+    response-threshold staircase (+10%/20 responses, -10%/5 misses, target 90%) and the hold
+    (+25ms per 10 clean holds, never down, cap 0.55s) both run every session; done after ONE
+    session meeting `staircase.stage4_gates_met()` (now incl. both staircase targets), VALs
+    `STAGE4_GATES_MET`/`STAGE4_ADVANCE_READY`. Stage 3's hold still stops at 0.25s.
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,
@@ -806,10 +818,10 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   parameter moves within and across sessions, per stage. Check it before changing any
   threshold/ITI/gain/duration progression, and update it alongside the code.
 - **The LED (`VAR_GO_CUE_LED_CHANNEL = 'PWM1'`) is NOT a go cue anywhere any more — it is a
-  punishment signal only, and Stage 3 no longer uses it** (2026-11-19, `VAR_PUNISH_FLASH =
-  False`, per instruction; Stage 3's error/abort ITI went 4.0s -> 7.0s at the same time, and its
-  `AbortPunish`/`ErrorPunish` are 0s states that still send SoftCode 3 as the outcome marker for
-  the ITI audio upload). Stages 4-5 fire it for `VAR_ERROR_FLASH_S` (0.5s since 2026-11-16, was 0.35s) together with a
+  punishment signal only, and no built stage uses it now**: Stage 3 since 2026-11-19, Stage 4
+  since 2026-12-04 (`VAR_PUNISH_FLASH = False`, per instruction; the error/abort ITI went to 7.0s
+  at the same time, and `AbortPunish`/`ErrorPunish` are 0s states that still send SoftCode 3 as
+  the outcome marker for the ITI audio upload). Before that, Stages 4-5 fired it for `VAR_ERROR_FLASH_S` (0.5s since 2026-11-16, was 0.35s) together with a
   full-white screen (`DotDisplay.flash_white()`, pumped concurrently so the screen flash lands in
   near-lockstep with the native LED output) from their own `AbortPunish`/`ErrorPunish` states —
   i.e. on aborts and incorrect choices only, never on a correct trial and never as a trial-start

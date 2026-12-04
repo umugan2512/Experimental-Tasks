@@ -14,8 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASKS = os.path.dirname(HERE)
-STAGES = {'3': 'stage3_tone_side_association', '4': 'stage4_clicks_direction',
-          '5': 'stage5_resume_staircases'}
+STAGES = {'3': 'stage3_tone_side_association', '4': 'stage4_clicks_direction'}
 PROFILES = {
     'random':    {},
     'listener':  {'SOAK_P_CORRECT': '0.9'},

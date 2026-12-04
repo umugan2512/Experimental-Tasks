@@ -7,25 +7,30 @@ direction".
 
 Aim: the click-side association -- the first moment clicks and direction both appear together.
 0.35s Poisson clicks at gamma=+-1.0 (all clicks on the CLICK side, i.e. click_train_v2's 'AOS'
-grid entry) -> a short fixed 100-200ms cue-to-go delay (Tag A) -> LED + dot (centred, appears after
-a further J1 jitter) -> turn AWAY FROM the click side for reward (ITI 1.5s), toward it for no
-reward (ITI 4.0s) -- confirmed on real hardware that this rig's rotary encoder requires the
-OPPOSITE turn direction from the click side, not the same one; see the rewarded_event/
-unrewarded_event assignment below for the actual mapping. Quiescence (100ms) and response
-threshold (frozen at whatever fraction Stage 2 ended on) do
-NOT restaircase here -- both resume at Stage 5. An in-trial wheel-excursion threshold is enforced
-for the FIRST time, monitored through CuePeriod+DelayPeriod (mirrors
-Tests/tasks/full_protocol_lookback_test/full_protocol_lookback_test.py's existing wheel-abort
-pattern exactly, including its two-state-machine/thread-inversion structure) -- crossing it aborts
-the trial, which is then automatically RE-OFFERED (same side, TRIAL_TYPE='repeat', after a 4.0s
-timeout) rather than simply dropped, per SS3.3.
+grid entry) -> a short fixed 100-200ms cue-to-go delay (Tag A) -> dot (centred, appears after a
+further J1 jitter) -> turn AWAY FROM the click side for reward (ITI 1.5s), toward it for no reward
+(error ITI 7.0s, no LED/screen flash -- the same error conditions as Stage 3 since 2026-12-04) --
+confirmed on real hardware that this rig's rotary encoder requires the OPPOSITE turn direction from
+the click side, not the same one; see the rewarded_event/unrewarded_event assignment below for the
+actual mapping.
+
+Stage 5 ("resume staircases") was folded into this stage on 2026-12-04 (per instruction). Both of
+its staircases run here, every session, at the same time:
+  - response threshold (staircase.ThresholdStaircase, the same class and persisted keys as Stage 2):
+    +10% of final per 20 responses in a row, -10% per 5 trials in a row without one, toward
+    STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION (90%). Re-armed between trials when it moves.
+  - hold (staircase.QuiescenceStaircase): +25ms per 10 clean holds in a row, up to 0.55s (IBL),
+    and it never steps down -- a broken hold only restarts the count.
+An in-trial wheel-excursion threshold is enforced for the FIRST time, monitored through
+CuePeriod+DelayPeriod -- crossing it aborts the trial, which is then automatically RE-OFFERED (same
+side, TRIAL_TYPE='repeat', after the 7.0s error ITI) rather than simply dropped, per SS3.3.
 
 Click level starts ~6dB below final for this subject's first VAR_CLICK_ATTENUATION_SESSIONS
 sessions (persisted counter, decremented once per session run regardless of trial count), then
 switches to full level -- an additive amplitude_scale on click_train_v2.build_waveform(), not a
 change to its ISI/generation math. The in-trial threshold itself starts at a PLACEHOLDER value
 (see VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER below) since the doc's own empirical-derivation
-procedure (derive_intrial_threshold.py) only runs at the END of Stage 5 -- replace the persisted
+procedure (derive_intrial_threshold.py) runs (by hand) at the END of Stage 4 -- replace the persisted
 'in_trial_threshold_deg' once that has run at least once for this subject.
 
 Every session opens with a warm-up block (20-40 trials, drawn fresh each session, TRIAL_TYPE=
@@ -33,12 +38,12 @@ Every session opens with a warm-up block (20-40 trials, drawn fresh each session
 et al. (2009)'s debiaser (debiasing.HuDebiaser, spec B2, 2026-11-11), which replaced "after an error
 re-present the same side with p=0.80" -- that rule paid a lose-shift animal 62% without listening.
 An abort still re-offers the same side (TRIAL_TYPE='repeat'). A session ends at the first
-of: the 90-minute cap, 3 continuous minutes with no trial initiated, 20 consecutive aborts, or
+of: the 45-minute cap, 3 continuous minutes with no trial initiated, 20 consecutive aborts, or
 sub-chance accuracy across 3 consecutive 20-trial blocks (SS3.2) -- SESSION_END_REASON records
-which. Advance after three consecutive sessions meeting staircase.stage4_gates_met() (the
-click-weight criterion of choice_regression.py since 2026-11-11, plus >70% correct
-at gamma=+-1.0, abort rate <20%, >200 main trials) -- unlike Stage 2's gate, this covers the WHOLE
-doc-specified criterion, no deferred statistical test.
+which. Stage 4 is done after ONE session meeting staircase.stage4_gates_met() (since
+2026-12-04; it was three in a row): the click-weight criterion of choice_regression.py, >70% correct
+at gamma=+-1.0, abort rate <20%, >=100 main trials, response threshold at 90% and hold at 0.55s.
+It is the last built stage.
 
 Tag H (day-5 triage) and Tag J (non-learner checklist: per-rig speaker SPL calibration, ear
 inspection, supra-threshold click-train response check) are human judgment calls printed as
@@ -61,7 +66,6 @@ convention as the rest of the codebase, for consistency; its CSV-flush-per-trial
 action here -- pybpodapi's own Session.write() already flushes on every row (confirmed by reading
 pybpod/base/pybpod-api/pybpodapi/session.py), so no submodule change was needed.
 """
-import itertools
 import os
 import random
 import subprocess
@@ -222,7 +226,7 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # instruction. (MAIN trials only -- warmup/
                                       # repeat excluded, see session_trial_count below)
 
-VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
+VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 VAR_DELAY_DURATION_MIN_S = 0.1       # Tag A: cue-to-go gap, 100-200ms FIXED range at Stage 4
 VAR_DELAY_DURATION_MAX_S = 0.2       # (staircased 0-750ms only from Stage 7 onward, not built here)
 
@@ -230,7 +234,7 @@ VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10d
                                       # only. Reused from full_protocol_lookback_test.py's own
                                       # hardware-precedented value since the doc's real derivation
                                       # procedure (derive_intrial_threshold.py) only runs at the
-                                      # END of Stage 5. Replace the persisted 'in_trial_threshold_deg'
+                                      # END of Stage 4 (by hand). Replace the persisted 'in_trial_threshold_deg'
                                       # once that has run at least once for this subject.
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
@@ -239,7 +243,8 @@ VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (
 # AbortITI lasts VAR_INCORRECT_ITI_S. With a cheaper abort, breaking fixation would be the cheaper
 # exit from a trial the animal expects to get wrong -- concentrated at low |gamma| once the cue has
 # wrong-side clicks, which biases the psychometric and accumulator fits.
-VAR_INCORRECT_ITI_S = 4.0            # fixed error-trial ITI, per the doc's epoch table
+VAR_INCORRECT_ITI_S = 7.0            # fixed error/abort ITI, as Stage 3 (4.0s, the doc's epoch
+                                      # table, until 2026-12-04)
 VAR_CONSUMPTION_WINDOW_S = 3.0       # not doc-specified for this stage -- same flagged/tunable
                                       # placeholder convention as every other unspecified duration
                                       # in this codebase; matches full_protocol_lookback_test.py's
@@ -332,6 +337,13 @@ VAR_ERROR_FLASH_DELAY_MIN_S = 0.7
 VAR_ERROR_FLASH_DELAY_MAX_S = 1.0
 VAR_ERROR_FLASH_S = 0.5              # 0.35s until 2026-11-16 (lengthened per instruction); punishment flash duration (LED + full-white screen), on
                                       # WheelAbort and the incorrect-choice path only.
+VAR_PUNISH_FLASH = False             # no punishment flash since 2026-12-04, same as Stage 3 (per
+                                      # instruction). Errors and aborts cost only the error ITI.
+                                      # AbortPunish/ErrorPunish stay as 0s states sending
+                                      # SOFTCODE_PUNISH: the outcome marker the next trial's audio
+                                      # upload waits for.
+PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
+PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
 VAR_CAMERA_INDEX = None
 VAR_CAMERA_OUTPUT_PATH = 'session_video.avi'
@@ -350,10 +362,11 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'in_trial_threshold_deg': VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER,
     'click_attenuation_sessions_remaining': VAR_CLICK_ATTENUATION_SESSIONS,
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
-                                           # this stage's own advancement gate (stage4_sessions_history)
+                                           # this stage's own gate (stage4_sessions_history)
     'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-5
     'stage4_sessions_history': [],        # bools: did each past Stage-4 session meet
-                                           # staircase.stage4_gates_met()? (3-consecutive check)
+                                           # staircase.stage4_gates_met()? (a record only; one
+                                           # qualifying session finishes Stage 4 since 2026-12-04)
     'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
                                                # staircase; never written since 2026-11-11
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
@@ -363,7 +376,14 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'quiescence_consecutive_failures': 0,
 })
 
-VAR_RESPONSE_THRESHOLD_DEG = state.get('threshold_fraction') * VAR_THRESHOLD_FINAL_DEG
+# Response-threshold staircase (Stage 5's, folded in 2026-12-04): +10% of final per 20 responses
+# in a row, -10% per 5 trials in a row without one, toward STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION.
+# Same class and persisted keys as Stage 2.
+threshold_obj = staircase.ThresholdStaircase(
+    current_fraction=state.get('threshold_fraction'),
+    consecutive_successes=state.get('consecutive_successes'),
+    consecutive_failures=state.get('consecutive_failures'))
+VAR_RESPONSE_THRESHOLD_DEG = threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG   # at start
 VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 
@@ -379,7 +399,9 @@ if quiescence_unlocked:
         current_s=state.get('quiescence_s'),
         consecutive_successes=state.get('quiescence_consecutive_successes'),
         consecutive_failures=state.get('quiescence_consecutive_failures'),
-        ceiling_s=staircase.STAGE234_QUIESCENCE_CEILING_S)
+        ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
+        successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
+        step_down=False)   # +25ms per 10 clean holds, up to 0.55s, never down (2026-12-04)
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -392,10 +414,12 @@ reset_positions_trigger_id, rotary_channel = rotary_setup.build_reset_trigger(
 
 # 6 thresholds -- same ordering convention as full_protocol_lookback_test.py: steady (hold-still),
 # response (choice), cue-abort (in-trial) -- index order determines event numbering.
-ALL_THRESHOLDS_DEG = [-VAR_STEADY_THRESHOLD_DEG, VAR_STEADY_THRESHOLD_DEG,
-                       -VAR_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
-                       -VAR_CUE_ABORT_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG]
-event_names = rotary_setup.set_and_enable_thresholds(rotary, ALL_THRESHOLDS_DEG)
+# Armed once here, before the stream starts; the trial loop re-sets them (inside stream.paused())
+# only when the response staircase moves.
+applied_thresholds = [-VAR_STEADY_THRESHOLD_DEG, VAR_STEADY_THRESHOLD_DEG,
+                      -VAR_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
+                      -VAR_CUE_ABORT_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG]
+event_names = rotary_setup.set_and_enable_thresholds(rotary, applied_thresholds)
 rotary.enable_evt_transmission()
 left_event, right_event = event_names[2], event_names[3]
 wheel_abort_event_neg, wheel_abort_event_pos = event_names[4], event_names[5]
@@ -411,7 +435,8 @@ my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
 lick_input.register_lick_input(my_bpod)   # LICK_INPUT=Port1 (logged names), LICK_INPUT_PHYSICAL
-my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3=PunishFlash')   # Bpod->PC SoftCode numbers (SOFTCODE rows)
+my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0}'.format(
+    'PunishFlash' if VAR_PUNISH_FLASH else 'ErrorOrAbort'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
 # What compute_remaining_quota() found at startup (an interrupted-and-restarted bout shortens this
 # session's quota) -- registered so a surprisingly short session is traceable to its cause.
 my_bpod.register_value('QUOTA_REDUCED_BY', session_csv_parser.LAST_QUOTA_INFO.get('used_trials', 0))
@@ -419,7 +444,8 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
                        ','.join(session_csv_parser.LAST_QUOTA_INFO.get('chain_sessions', [])))
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
-my_bpod.register_value('ERROR_FLASH_S', VAR_ERROR_FLASH_S)
+my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
 if ITI_RESET_FROM_S is not None:
@@ -473,8 +499,7 @@ bench_plots = WheelShapingPlots(
     prev_session_values={'threshold_deg': VAR_RESPONSE_THRESHOLD_DEG},
     session_status={'click_attenuated': _click_attenuation_remaining > 0,
                      'in_trial_threshold_deg': VAR_CUE_ABORT_THRESHOLD_DEG,
-                     'sessions_in_a_row': len(list(itertools.takewhile(
-                         bool, reversed(state.get('stage4_sessions_history')))))},
+                     'quiescence_s': quiescence_obj.current_s if quiescence_unlocked else None},
     reward_ul=VAR_REWARD_UL,
     # See stage1_wheel_shaping.py's own identical comment -- suppresses this script's own popup
     # window only when launched from run_session.py, which shows the same data in its own window.
@@ -483,14 +508,18 @@ bench_plots = WheelShapingPlots(
 
 # --- trial loop -----------------------------------------------------------------------------------
 
-print("Starting Stage 4 -- response threshold frozen at {0:.1f}deg, in-trial threshold {1:.1f}deg"
-      "{2}, click level {3}".format(
+print("Starting Stage 4 -- response threshold {0:.1f}deg (staircase, target {4:.0%}), hold scale "
+      "{5}, in-trial threshold {1:.1f}deg{2}, click level {3}".format(
           VAR_RESPONSE_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG,
           ' (PLACEHOLDER -- not yet empirically derived)'
           if VAR_CUE_ABORT_THRESHOLD_DEG == VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER else '',
           'ATTENUATED (-{0:.0f}dB, {1} session(s) remaining)'.format(
               VAR_CLICK_ATTENUATION_DB, _click_attenuation_remaining)
-          if _click_attenuation_remaining > 0 else 'FULL'), flush=True)
+          if _click_attenuation_remaining > 0 else 'FULL',
+          staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
+          '{0:.3f}s (staircase, up to {1:.2f}s)'.format(
+              quiescence_obj.current_s, staircase.STAGE4_QUIESCENCE_CEILING_S)
+          if quiescence_unlocked else '{0:.2f}s fixed'.format(VAR_QUIESCENCE_S)), flush=True)
 
 session_start_time = host_clock.now()
 # for the dashboard's elapsed / time-left line (host_clock time, same as the cap check)
@@ -553,7 +582,7 @@ next_audio = next_trial_audio.NextTrialAudio(hifi)
 while True:
     now = host_clock.now()
     if now - session_start_time >= VAR_SESSION_CAP_S:
-        session_end_reason = 'cap_90min'
+        session_end_reason = 'cap_45min'
         break
     if now - last_initiation_time >= VAR_NO_INIT_TIMEOUT_S:
         session_end_reason = 'no_initiation_3min'
@@ -577,6 +606,22 @@ while True:
 
     trial += 1
     try:
+        # This trial's response threshold: the staircase may have moved on an earlier trial.
+        cur_response_threshold_deg = threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG
+        thresholds_this_trial = [-VAR_STEADY_THRESHOLD_DEG, VAR_STEADY_THRESHOLD_DEG,
+                                 -cur_response_threshold_deg, cur_response_threshold_deg,
+                                 -VAR_CUE_ABORT_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG]
+        if thresholds_this_trial != applied_thresholds:
+            # set_thresholds() reads an ack byte, so it runs inside stream.paused() -- between
+            # trials, before this trial's hold-to-init wait, never while a machine is running.
+            rotary_setup.set_and_enable_thresholds(rotary, thresholds_this_trial,
+                                                   stream=runner.stream)
+            applied_thresholds = thresholds_this_trial
+            # Geometry-aware gain follows the threshold, so the dot still reaches the edge at it.
+            dot_gain = rotary_setup.screen_direction_gain(
+                (VAR_DOT_EDGE_FRACTION * (screen_width_px / 2.0)) / cur_response_threshold_deg)
+            dot.set_deg_to_px_gain(dot_gain)
+
         if pending_repeat:
             trial_type = 'repeat'
             side = repeat_side
@@ -637,7 +682,7 @@ while True:
         if stim_resamples:
             runner.register('STIM_RESAMPLES', stim_resamples)
         runner.register('CUE_ABORT_THRESHOLD_DEG', VAR_CUE_ABORT_THRESHOLD_DEG)
-        runner.register('RESPONSE_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
+        runner.register('RESPONSE_THRESHOLD_DEG', round(cur_response_threshold_deg, 3))
         runner.register('QUIESCENCE_DUR_S', quiescence_duration_this_trial)
         if quiescence_scale_this_trial is not None:
             runner.register('QUIESCENCE_SCALE_S', quiescence_scale_this_trial)
@@ -712,9 +757,9 @@ while True:
         # a hardware signal, instead of the render loop's own threshold comparison.
         cue_sma.add_state(
             state_name='AbortPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=PUNISH_STATE_S,
             state_change_conditions={Bpod.Events.Tup: 'AbortITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=PUNISH_OUTPUTS)
 
         cue_sma.add_state(
             state_name='AbortITI',
@@ -730,7 +775,7 @@ while True:
 
         # Confirmed on real hardware: the correct response is turning the wheel OPPOSITE to the
         # click side, not toward it -- left_event/right_event's own left/right naming is purely a
-        # raw-rotary-sign convention (see ALL_THRESHOLDS_DEG above), not guaranteed to match
+        # raw-rotary-sign convention (see applied_thresholds above), not guaranteed to match
         # physical turn direction one-to-one, and on this rig it's inverted relative to the
         # click side. If this rig's wiring/mounting ever changes, re-confirm this mapping on
         # hardware again rather than assuming it still holds.
@@ -796,9 +841,9 @@ while True:
 
         sma.add_state(
             state_name='ErrorPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=PUNISH_STATE_S,
             state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=PUNISH_OUTPUTS)
 
         sma.add_state(
             state_name='IncorrectITI',
@@ -909,10 +954,11 @@ while True:
             decision_done)
 
         render = run_trial_render_loop(
-            runner, dot, camera, decision_done, VAR_RESPONSE_THRESHOLD_DEG, disappear_delay_s,
+            runner, dot, camera, decision_done, cur_response_threshold_deg, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_PUNISH, punish_flash_s=VAR_ERROR_FLASH_S,
+            punish_softcode=SOFTCODE_PUNISH if VAR_PUNISH_FLASH else None,
+            punish_flash_s=VAR_ERROR_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
             quiescence_gate=audio_uploaded)
         n_breaks = runner.quiescence_breaks
@@ -985,10 +1031,11 @@ while True:
             print("Trial {0}: Abort ({1} epoch) -- re-offering side {2} next trial.".format(
                 trial, abort_epoch, side), flush=True)
 
-            bench_plots.add_trial(side, 0.0, VAR_RESPONSE_THRESHOLD_DEG, 'Abort',
+            bench_plots.add_trial(side, 0.0, cur_response_threshold_deg, 'Abort',
                                    lick_times_abs=cue_lick_times_abs, trial_type=trial_type,
                                    p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1], iti_s=iti_this_trial,
                                    stim_duration_s=stim_duration_this_trial,
+                                   quiescence_s=quiescence_scale_this_trial,
                                    click_times_l=trial_clicks['left_times'],
                                    click_times_r=trial_clicks['right_times'],
                                    click_stop_s=click_stop_s)
@@ -1030,6 +1077,11 @@ while True:
             consecutive_no_responses += 1
         elif outcome in ('Reward', 'NoReward'):
             consecutive_no_responses = 0
+
+        # Response staircase: "success" = cleared the threshold at all (a genuine response, correct
+        # or incorrect) -- same convention as Stage 2 and the former Stage 5, not gated on
+        # correctness. A cue-period abort never gets here (it `continue`s above).
+        threshold_obj.record_outcome(success=outcome_state in ('Reward', 'ErrorConsumption'))
 
         if outcome_state == 'Reward':
             response = side
@@ -1105,12 +1157,13 @@ while True:
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = trial_clicks['realized_delta'] if response_time_s is not None else None
 
-        bench_plots.add_trial(side, VAR_RESPONSE_THRESHOLD_DEG if response is not None else 0.0,
-                               VAR_RESPONSE_THRESHOLD_DEG, outcome,
+        bench_plots.add_trial(side, cur_response_threshold_deg if response is not None else 0.0,
+                               cur_response_threshold_deg, outcome,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,
                                iti_s=iti_this_trial, stim_duration_s=stim_duration_this_trial,
+                               quiescence_s=quiescence_scale_this_trial,
                                click_times_l=trial_clicks['left_times'],
                                click_times_r=trial_clicks['right_times'],
                                click_stop_s=click_stop_s)
@@ -1150,16 +1203,24 @@ runner.register('CLICK_CRITERION_MET', click_criterion_met)
 
 this_session_gates_met = staircase.stage4_gates_met(
     accuracy_aos, abort_rate, session_trial_count, trial_count_gate=VAR_TRIAL_COUNT_ADVANCE,
-    click_criterion_met=click_criterion_met)
+    click_criterion_met=click_criterion_met,
+    response_threshold_fraction=threshold_obj.current_fraction,
+    quiescence_s=quiescence_obj.current_s if quiescence_unlocked else None)
 history = state.get('stage4_sessions_history')
 history.append(this_session_gates_met)
 state.set('stage4_sessions_history', history[-3:])
-advance_ready = len(history) >= 3 and all(history[-3:])
+advance_ready = this_session_gates_met   # one qualifying session finishes Stage 4 (since 2026-12-04;
+                                         # it was 3 in a row)
+runner.register('STAGE4_GATES_MET', this_session_gates_met)
+runner.register('STAGE4_ADVANCE_READY', advance_ready)
 
 if _click_attenuation_remaining > 0 and session_trial_count >= VAR_TRIAL_COUNT_ADVANCE:
     state.set('click_attenuation_sessions_remaining', _click_attenuation_remaining - 1)
 
 
+state.set('threshold_fraction', threshold_obj.current_fraction)
+state.set('consecutive_successes', threshold_obj.consecutive_successes)
+state.set('consecutive_failures', threshold_obj.consecutive_failures)
 if quiescence_unlocked:
     state.set('quiescence_s', quiescence_obj.current_s)
     state.set('quiescence_consecutive_successes', quiescence_obj.consecutive_successes)
@@ -1170,6 +1231,11 @@ state.save()
 
 print("Session: {0} main trials, accuracy(AOS)={1:.1%}, abort_rate={2:.1%}, gates_met={3}".format(
     session_trial_count, accuracy_aos, abort_rate, this_session_gates_met), flush=True)
+print("Response threshold {0:.1f}deg = {1:.0%} of final (target {2:.0%}); hold scale {3}".format(
+    threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG, threshold_obj.current_fraction,
+    staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
+    '{0:.3f}s (target {1:.2f}s)'.format(quiescence_obj.current_s, staircase.STAGE4_QUIESCENCE_CEILING_S)
+    if quiescence_unlocked else 'fixed (quiescence never unlocked)'), flush=True)
 if click_fit:
     print("Click weight {0:.2f} (z {1:.1f}), previous-choice weight {2:.2f}, win-stay weight {3:.2f} "
           "over {4} trials -- click criterion {5}".format(
@@ -1177,10 +1243,8 @@ if click_fit:
               click_fit['n'], 'MET' if click_criterion_met else 'not met'), flush=True)
 else:
     print("Click weight: too few main trials to fit -- criterion not met", flush=True)
-print("ADVANCE-READY (3 consecutive qualifying sessions): {0}".format(
+print("STAGE 4 DONE (1 qualifying session; last built stage): {0}".format(
     "yes" if advance_ready else "no"), flush=True)
-if not advance_ready:
-    print("  (history so far: {0})".format(history), flush=True)
 if accuracy_aos <= 0.5 and len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE:
     print("NOTE: accuracy is at or below chance -- per the doc's Tag J, before declaring a "
           "non-learner: (1) verify per-rig speaker SPL calibration measured at the head position, "
