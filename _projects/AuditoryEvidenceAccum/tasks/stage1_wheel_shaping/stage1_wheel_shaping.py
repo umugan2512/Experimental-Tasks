@@ -343,6 +343,9 @@ session_trial_count = 0
 session_reward_ul_total = 0.0
 water = ConsumedWaterTracker(VAR_REWARD_UL)   # CONSUMED water, logged per trial
 session_start_time = host_clock.now()
+# for the dashboard's elapsed / time-left line (host_clock time, same as the cap check)
+my_bpod.register_value('SESSION_START_TIME', session_start_time)
+my_bpod.register_value('SESSION_CAP_S', VAR_SESSION_DURATION_CAP_S)
 session_end_reason = None
 
 for trial in range(1, VAR_MAX_TRIALS + 1):

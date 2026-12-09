@@ -3,7 +3,7 @@
 """
 training_protocol.md Revision 2, Stage 3 -- "tone-side association" (new stage, inserted ahead of
 what used to be Stage 3 -- see stage4_clicks_direction.py, pushed up to Stage 4 to make room, and
-stage5_resume_staircases.py, pushed up to Stage 5).
+stage5_resume_staircases.py, pushed up to Stage 5 and folded into Stage 4 on 2026-12-04).
 
 Aim: the click -> side association, from trial 1, with random sides and two temporary aids that
 fade on a fixed schedule (2026-11-11 spec A7; see _wheel_shaping_shared/stage3_scaffold.py). Every
@@ -12,7 +12,7 @@ within a block the last rewarded side predicts the next as well as the clicks do
 predictor wins (a win-stay/lose-shift agent scored 93-98% without listening), so overall accuracy
 couldn't show whether the association existed.
 
-  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stages 4/5.
+  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stage 4.
   - Correction trials (TRIAL_TYPE='correction'): after an error the next trial repeats the same side
     with probability P_CORR, with fresh clicks. They are left out of accuracy, the click-weight
     regression, the sub-chance stop and the debiaser's error rates, but count as choice history.
@@ -23,7 +23,8 @@ couldn't show whether the association existed.
     stops the HiFi; the state that ends the clicks sends the STOP (one per machine).
     CLICK_STOP_S / N_CLICKS_PLAYED log when it stopped and how many clicks played.
   - Fade schedule, one step per qualifying session (>= 100 responded main trials, abort rate < 30%,
-    click-weight criterion met): P_CORR 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5 then 'dot_onset'.
+    click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'dot_onset' (since
+    2026-12-04; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
     Two consecutive sessions with click-weight z < 1 step back one step. Persisted as
     'stage3_progress'.
   - Click-weight criterion (choice_regression.py), registered each session as CLICK_WEIGHT,
@@ -33,7 +34,7 @@ couldn't show whether the association existed.
     sessions before step 1. Uses threshold slots 0/1 (the steady +-4deg ones, which no state machine
     listens to -- quiescence is checked in Python). Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
-  - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step.
+  - Advance to Stage 4 after 1 qualifying session at the last step (2 in a row until 2026-12-04).
 
 Every other mechanic is unchanged from Stage 4: the quiescence hold, the in-trial wheel-excursion
 abort threshold, the 100-200ms delay, the dot choice period, reward/error/no-response handling, the
@@ -527,6 +528,7 @@ def _register_clicks_played(stop_t, audio_start_t, trial_clicks):
     runner.register('CLICK_STOP_S', round(click_stop_s, 4))
     runner.register('N_CLICKS_PLAYED', int(sum(1 for t in list(trial_clicks['left_times'])
                                                + list(trial_clicks['right_times']) if t < click_stop_s)))
+    return click_stop_s
 
 
 print("Starting Stage 3 -- fade step {0} (correction trials p={1:.1f}, click tail until {2}){3}, "
@@ -543,6 +545,9 @@ print("Starting Stage 3 -- fade step {0} (correction trials p={1:.1f}, click tai
           if _click_attenuation_remaining > 0 else 'FULL'), flush=True)
 
 session_start_time = host_clock.now()
+# for the dashboard's elapsed / time-left line (host_clock time, same as the cap check)
+my_bpod.register_value('SESSION_START_TIME', session_start_time)
+my_bpod.register_value('SESSION_CAP_S', VAR_SESSION_CAP_S)
 last_initiation_time = session_start_time
 session_reward_count = 0
 session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVANCE
@@ -895,6 +900,7 @@ while True:
         choice_started = threading.Event()
         decision_done = threading.Event()
         cue_audio = {}
+        click_stop_s = None   # for the live click raster
 
         def _start_cue_audio():
             # Called by the render loop the moment quiescence is met and the cue machine has been
@@ -1034,8 +1040,8 @@ while True:
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
-                _register_clicks_played(cue_send_t + cue_visited['WheelAbort'][-1][0],
-                                        cue_audio['t'], trial_clicks)
+                click_stop_s = _register_clicks_played(
+                    cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks)
             pending_repeat = True
             repeat_side = side
             # 'INCLUDED' means: did this trial produce a genuine L/R response (Reward or
@@ -1050,7 +1056,10 @@ while True:
             bench_plots.add_trial(side, 0.0, VAR_RESPONSE_THRESHOLD_DEG, 'Abort',
                                    lick_times_abs=cue_lick_times_abs, trial_type=trial_type,
                                    p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1], iti_s=iti_this_trial,
-                                   stim_duration_s=stim_duration_this_trial)
+                                   stim_duration_s=stim_duration_this_trial,
+                                   click_times_l=trial_clicks['left_times'],
+                                   click_times_r=trial_clicks['right_times'],
+                                   click_stop_s=click_stop_s)
             continue
 
         consecutive_aborts = 0
@@ -1122,7 +1131,8 @@ while True:
         # When the click train stopped, and how many clicks the animal heard.
         _stop_state = 'DotOn' if VAR_CLICK_TAIL_MODE == 'dot_onset' else outcome_state
         if 't' in cue_audio and _stop_state in visited and was_visited(visited, _stop_state):
-            _register_clicks_played(send_t + visited[_stop_state][-1][0], cue_audio['t'], trial_clicks)
+            click_stop_s = _register_clicks_played(send_t + visited[_stop_state][-1][0], cue_audio['t'],
+                                                   trial_clicks)
 
         consumption_state_name = {'Reward': 'Consumption',
                                    'ErrorConsumption': 'ErrorConsumption'}.get(outcome_state)
@@ -1177,7 +1187,10 @@ while True:
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,
-                               iti_s=iti_this_trial, stim_duration_s=stim_duration_this_trial)
+                               iti_s=iti_this_trial, stim_duration_s=stim_duration_this_trial,
+                               click_times_l=trial_clicks['left_times'],
+                               click_times_r=trial_clicks['right_times'],
+                               click_stop_s=click_stop_s)
 
     except Exception as err:
         print("Trial {0} FAILED: {1}".format(trial, err), flush=True)
@@ -1250,7 +1263,7 @@ print("Next session: fade step {0} (correction trials p={1:.1f}, click tail unti
     stage3_scaffold.tail_mode(new_progress['fade_step']).replace('_', ' '),
     '' if new_progress['asym_step'] is None else ', asymmetric threshold step {0}'.format(
         new_progress['asym_step'])), flush=True)
-print("ADVANCE-READY ({0} consecutive qualifying sessions at the last step): {1}".format(
+print("ADVANCE-READY ({0} qualifying session(s) at the last step): {1}".format(
     stage3_scaffold.ADVANCE_SESSIONS_AT_LAST_STEP, "yes" if advance_ready else "no"), flush=True)
 if check_speakers:
     print("FLAG: click criterion never met in {0} Stage 3 sessions -- check speaker lateralisation "

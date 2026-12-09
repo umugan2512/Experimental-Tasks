@@ -79,7 +79,7 @@ import session_struct_export  # noqa: E402
 import staircase               # noqa: E402
 
 _SIMPLE_GATES_PROTOCOLS = ('stage2_threshold_staircase', 'stage3_tone_side_association',
-                            'stage4_clicks_direction', 'stage5_resume_staircases')
+                            'stage4_clicks_direction')
                            # which protocols have an auto-checkable advancement-gate function
                            # worth computing -- see _compute_simple_gates_met()'s own per-protocol
                            # dispatch (each of these uses a DIFFERENT staircase.py
@@ -111,6 +111,7 @@ SESSION_VAL_FIELDS = [
     ('win_stay_weight', 'WIN_STAY_WEIGHT', 'num', 'last'),
     ('click_criterion_met', 'CLICK_CRITERION_MET', 'str', 'last'),
     ('advance_ready', 'STAGE3_ADVANCE_READY', 'str', 'last'),
+    ('stage4_done', 'STAGE4_ADVANCE_READY', 'str', 'last'),
     ('warmup_exit_reason', 'WARMUP_EXIT_REASON', 'str', 'first'),
     ('p_right_target_end', 'P_RIGHT_TARGET', 'num', 'last'),
     ('iti_reset_from_s', 'ITI_RESET_FROM_S', 'num', 'first'),
@@ -134,8 +135,6 @@ STATE_KEY_COLUMNS = {
     'click_attenuation_sessions_remaining': 'click_level_attenuated',
     'stage3_progress': 'fade_step_next',
     'stage4_sessions_history': 'simple_gates_met',
-    'stage5_sessions_history': 'simple_gates_met',
-    'stage5_last_staircase_advanced': 'staircase_advanced_this_session',
     'hu_debias_history': 'p_right_target_end',
     'consecutive_successes': None,
     'consecutive_failures': None,
@@ -172,7 +171,7 @@ def _session_val_fields(trials, session_vals):
 def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_ratio_end,
                                accuracy_aos, abort_rate, response_threshold_end_deg,
                                threshold_final_deg, quiescence_end_s, click_criterion_met=False,
-                               stage3_qualifying=None):
+                               stage3_qualifying=None, stage4_gates_met=None):
     """ Dispatches to whichever staircase.py gate-check function matches this protocol -- each of
     _SIMPLE_GATES_PROTOCOLS uses a genuinely different function/signature (Stage 2's is
     deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4/5's
@@ -188,14 +187,14 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
     if protocol_name == 'stage3_tone_side_association':
         return stage3_qualifying   # registered by the task (STAGE3_QUALIFYING) since 2026-11-11
     if protocol_name == 'stage4_clicks_direction':
+        if stage4_gates_met is not None:
+            return stage4_gates_met   # registered by the task (STAGE4_GATES_MET) since 2026-12-04
+        # Older sessions had no staircases in Stage 4 (Stage 5 ran them until 2026-12-04): judged
+        # on the rest of the gate, as they were then.
         return staircase.stage4_gates_met(accuracy_aos or 0.0, abort_rate or 0.0, trial_count,
-                                          click_criterion_met=click_criterion_met)
-    if protocol_name == 'stage5_resume_staircases':
-        if response_threshold_end_deg is None or quiescence_end_s is None:
-            return None
-        response_frac = response_threshold_end_deg / threshold_final_deg
-        return staircase.stage5_gates_met(response_frac, quiescence_end_s, accuracy_aos or 0.0,
-                                           abort_rate or 0.0, trial_count)
+                                          click_criterion_met=click_criterion_met,
+                                          response_threshold_fraction=1.0,
+                                          quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
     return None
 
 
@@ -336,8 +335,6 @@ def summarize_session(path, parsed=None):
     click_level_attenuated = (_click_level_attenuated_raw == 'True'
                                if _click_level_attenuated_raw is not None else None)
     session_water_ul = session_csv_parser.find_val_backward(trials, session_vals, 'SESSION_WATER_UL')
-    staircase_advanced_this_session = session_csv_parser.find_val_str_backward(
-        trials, session_vals, 'STAIRCASE_ACTIVE_THIS_SESSION')
     git_commit = session_csv_parser.find_val_str_backward(trials, session_vals, 'GIT_COMMIT')
     target_spl_db = session_csv_parser.find_val_backward(trials, session_vals, 'TARGET_SPL_DB')
     left_freq_hz = session_csv_parser.find_val_backward(trials, session_vals, 'LEFT_FREQ_HZ')
@@ -358,10 +355,12 @@ def summarize_session(path, parsed=None):
     _stage3_qualifying_raw = session_csv_parser.find_val_str_backward(
         trials, session_vals, 'STAGE3_QUALIFYING')
     stage3_qualifying = (_stage3_qualifying_raw == 'True') if _stage3_qualifying_raw is not None else None
+    _stage4_gates_raw = session_csv_parser.find_val_str_backward(trials, session_vals, 'STAGE4_GATES_MET')
+    stage4_gates_met = (_stage4_gates_raw == 'True') if _stage4_gates_raw is not None else None
     simple_gates_met = _compute_simple_gates_met(
         protocol_name, len(trials), iti_end_s, direction_ratio_end, accuracy_aos, abort_rate,
         response_threshold_end_deg, threshold_final_deg, quiescence_end_s, click_criterion_met,
-        stage3_qualifying)
+        stage3_qualifying, stage4_gates_met)
 
     started_dt = session_csv_parser.parse_datetime(session_started)
     ended_dt = session_csv_parser.session_end_datetime(info, started_dt, session_duration_s)
@@ -422,7 +421,6 @@ def summarize_session(path, parsed=None):
         'warmup_trial_count': warmup_trial_count,
         'repeat_trial_count': repeat_trial_count,
         'session_water_ul': session_water_ul,
-        'staircase_advanced_this_session': staircase_advanced_this_session,
         'git_commit': git_commit,
         'target_spl_db': target_spl_db,
         'left_freq_hz': left_freq_hz,
@@ -668,7 +666,6 @@ def combine_group(group):
         'warmup_trial_count': sum(s['warmup_trial_count'] for s in group),
         'repeat_trial_count': sum(s['repeat_trial_count'] for s in group),
         'session_water_ul': sum(water_vals) if water_vals else None,
-        'staircase_advanced_this_session': last['staircase_advanced_this_session'],
         'git_commit': last['git_commit'],
         'target_spl_db': last['target_spl_db'],
         'left_freq_hz': last['left_freq_hz'],
@@ -717,6 +714,10 @@ COLUMNS = [
     ('weight_after_task_g', 'Weight after task (g)'),   # MANUAL, same treatment as weight_g
     ('weight_after_task_pct', 'Weight after task %'),   # formula, same treatment as weight_pct --
                                                          # references weight_after_task_g instead
+    ('baseline_weight_g', 'Baseline (g)'),   # MANUAL-like: the baseline in effect for this row,
+                                             # frozen once written; a new row takes the header's
+                                             # current Baseline weight. Both % columns divide by it,
+                                             # so changing the baseline never rewrites older rows.
     ('hand_watered', 'Water given by hand after task'), # MANUAL, TRUE/FALSE
     ('trial_count', 'Trials'),
     ('session_duration_min', 'Duration (min)'),   # first trial start -> last trial end
@@ -748,7 +749,7 @@ COLUMNS = [
     ('withheld_pct', 'Withheld % (Stage 2)'),
     ('quiescence_scale_start_s', 'Quiescence scale start (s)'),
     ('quiescence_scale_end_s', 'Quiescence scale end (s)'),
-    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4/5 (whole
+    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4 (whole
                                                  # criterion) -- see _compute_simple_gates_met()
     # Stage 3/4/5 only, below -- every cross-session-varying value those protocols' own task
     # scripts track, so the training log has a column for each without opening a session struct.
@@ -780,11 +781,11 @@ COLUMNS = [
     ('win_stay_weight', 'Win-stay weight'),
     ('click_criterion_met', 'Click criterion met'),
     ('advance_ready', 'Advance ready (Stage 3)'),
+    ('stage4_done', 'Done (Stage 4)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),
     ('session_water_ul', 'Session Water (uL)'),
-    ('staircase_advanced_this_session', 'Staircase Advanced (Stage 5)'),
     ('git_commit', 'Git Commit'),
     ('target_spl_db', 'Target SPL (dB)'),
     ('hifi_sampling_rate_hz', 'HiFi rate (Hz)'),
@@ -798,7 +799,7 @@ COLUMNS = [
     ('session_csv_path', 'Session data (local path)'),
     ('session_struct_path', 'Session struct (local path)'),
 ]
-_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered'}
+_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered', 'baseline_weight_g'}
 
 _HEADER_FIELD_LABELS = ['DOB', 'Sex', 'Strain', 'Baseline weight (g)']
 _BASELINE_WEIGHT_ROW = 2 + _HEADER_FIELD_LABELS.index('Baseline weight (g)')   # = 5
@@ -880,6 +881,7 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
     notes_col = col_map.get('notes')
     weight_after_col = col_map.get('weight_after_task_g')
     hand_watered_col = col_map.get('hand_watered')
+    baseline_col = col_map.get('baseline_weight_g')
     for row in range(table_start_row + 1, ws.max_row + 1):
         key_val = ws.cell(row=row, column=key_col).value
         if not key_val:
@@ -894,6 +896,8 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
                                      if weight_after_col else None),
             'hand_watered': (ws.cell(row=row, column=hand_watered_col).value
                               if hand_watered_col else None),
+            'baseline_weight_g': (ws.cell(row=row, column=baseline_col).value
+                                   if baseline_col else None),
         }
     return existing
 
@@ -911,7 +915,7 @@ def _carry_forward_manual_cells(member_key_set, existing):
         if old_keys < member_key_set:   # strict subset
             return old_manual, True
     return {'weight_g': None, 'notes': None, 'weight_after_task_g': None,
-            'hand_watered': None}, False
+            'hand_watered': None, 'baseline_weight_g': None}, False
 
 
 def _write_row(ws, row, col_map, row_data):
@@ -938,14 +942,24 @@ def _write_row(ws, row, col_map, row_data):
 
     # weight_pct/weight_after_task_pct are formulas (not hand-typed values), safe to refresh every
     # run regardless of whether the row is new or existing -- they only ever READ weight_g/
-    # weight_after_task_g + baseline, never write them.
+    # weight_after_task_g + this row's own Baseline (g), never write them.
+    baseline_col_letter = get_column_letter(col_map['baseline_weight_g'])
     for weight_key, pct_key in (('weight_g', 'weight_pct'),
                                  ('weight_after_task_g', 'weight_after_task_pct')):
         weight_col_letter = get_column_letter(col_map[weight_key])
         pct_cell = ws.cell(row=row, column=col_map[pct_key])
-        pct_cell.value = '=IFERROR({0}{1}/${2}${3},"")'.format(
-            weight_col_letter, row, _BASELINE_WEIGHT_COL_LETTER, _BASELINE_WEIGHT_ROW)
+        pct_cell.value = '=IFERROR({0}{1}/{2}{1},"")'.format(weight_col_letter, row,
+                                                               baseline_col_letter)
         pct_cell.number_format = '0.0%'
+
+
+def _baseline_number(value):
+    """ The header's Baseline weight cell as a number (it's hand-typed, so it may be text like
+    '24.5'); None when blank or not a number. """
+    try:
+        return float(value) if value not in (None, '') else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _write_section_header(ws, row, title, num_cols, fill_color):
@@ -965,6 +979,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
     existing = _read_existing_manual_cells(ws, table_start_row, old_col_map)
 
     groups = group_sessions(sessions)
+    current_baseline = _baseline_number(
+        ws[_BASELINE_WEIGHT_COL_LETTER + str(_BASELINE_WEIGHT_ROW)].value)
 
     row_dicts = []
     new_count = updated_count = 0
@@ -976,6 +992,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
         row['notes'] = manual.get('notes')
         row['weight_after_task_g'] = manual.get('weight_after_task_g')
         row['hand_watered'] = manual.get('hand_watered')
+        kept = manual.get('baseline_weight_g')
+        row['baseline_weight_g'] = kept if kept not in (None, '') else current_baseline
         if matched:
             updated_count += 1
         else:

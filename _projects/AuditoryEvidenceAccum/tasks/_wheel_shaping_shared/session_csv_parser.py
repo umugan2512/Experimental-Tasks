@@ -85,6 +85,7 @@ PROTOCOL_CONFIG = {
     # and event-index convention (ALL_THRESHOLDS_DEG's 3rd/4th entries for left/right) as that
     # already-validated script, since stage3_tone_side_association.py/stage4_clicks_direction.py/
     # stage5_resume_staircases.py's own state machines were built as direct structural copies of it.
+    # (Stage 5 was folded into Stage 4 on 2026-12-04; no Stage 5 session was ever recorded.)
     'stage3_tone_side_association': {
         'rewarded_states': ['Reward'],
         'incorrect_states': ['ErrorConsumption'],
@@ -96,16 +97,6 @@ PROTOCOL_CONFIG = {
         'right_event': 'RotaryEncoder1_4',
     },
     'stage4_clicks_direction': {
-        'rewarded_states': ['Reward'],
-        'incorrect_states': ['ErrorConsumption'],
-        'no_movement_states': ['NoResponse'],
-        'aborted_states': ['WheelAbort', 'MovedBeforeDot', 'DotTimeout'],
-        'withheld_states': [],
-        'side_from': 'event',
-        'left_event': 'RotaryEncoder1_3',
-        'right_event': 'RotaryEncoder1_4',
-    },
-    'stage5_resume_staircases': {
         'rewarded_states': ['Reward'],
         'incorrect_states': ['ErrorConsumption'],
         'no_movement_states': ['NoResponse'],

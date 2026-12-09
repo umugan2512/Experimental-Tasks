@@ -14,7 +14,8 @@ STAIRCASE_FAILURES_TO_STEP_DOWN = 5  # this many consecutive failures
 # Doc: "Ceiling at the final threshold -- never exceed it." current_fraction is expressed as a
 # fraction of the final threshold (0.0-1.0), so the ceiling is simply 1.0.
 
-ITI_GROWTH_PER_SESSION_S = 0.1    # doc-specified: "~0.1s per session"
+ITI_GROWTH_PER_SESSION_S = 0.3    # +0.3s per qualifying session since 2026-12-04 (per instruction;
+                                  # the doc's "~0.1s per session" was too slow)
 ITI_CEILING_S = 1.5               # doc-specified: Stage 2's final ITI
 
 # Stage 2 from a subject's 4th Stage 2 day on (per explicit instruction, 2026-11-09): each day
@@ -180,8 +181,9 @@ QUIESCENCE_CEILING_S = 0.55         # IBL level (2026-11-11 spec A1), supersedin
                                      # truncated to 0.4-0.7s, mean 0.53s.
 # The hold window and the exponential's scale both scale with q, so q = 0.55 reproduces IBL exactly
 # (0.4/0.55, 0.7/0.55, 0.35/0.55) and q = 0.1 gives ~0.073-0.127s. Mean hold ~0.96*q.
-# Stages 2-4 stop the scale at 0.25s (spec B10): one new demand per stage, so q can't climb while
-# the click -> side rule is being learned. Stage 5 continues it up to QUIESCENCE_CEILING_S.
+# Stages 2-3 stop the scale at 0.25s (spec B10): one new demand per stage, so q can't climb while
+# the click -> side rule is being learned. Stage 4 continues it up to QUIESCENCE_CEILING_S (Stage 5
+# did until 2026-12-04, when it was folded into Stage 4).
 STAGE234_QUIESCENCE_CEILING_S = 0.25
 QUIESCENCE_WINDOW_LO_FACTOR = 0.727
 QUIESCENCE_WINDOW_HI_FACTOR = 1.273
@@ -206,13 +208,14 @@ def draw_quiescence_hold(q, rng):
 STAGE4_ACCURACY_GATE = 0.70         # doc: ">70% correct at gamma=+-1.0"
 STAGE4_ABORT_RATE_GATE = 0.20       # doc: "abort rate <20%"
 
-STAGE5_ACCURACY_GATE = 0.70         # doc: ">70% correct at gamma=+-1.0", same as Stage 3/4
-STAGE5_ABORT_RATE_GATE = 0.25       # doc: "abort rate <25%" -- looser than Stage 3/4's, since
-                                     # Stage 5's staircases are actively tightening again
-STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% of edge azimuth)"
-                                                    # -- Stage 5's own target, NOT ThresholdStaircase's
-                                                    # own 1.0 ceiling (which stays unchanged; Stage 5
-                                                    # just treats 0.90 as "done" for advancement).
+# Stage 5 was folded into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
+# staircases Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
+STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% of edge azimuth)"
+                                                    # -- the target, NOT ThresholdStaircase's own 1.0
+                                                    # ceiling (which stays; 0.90 just counts as done).
+# Stage 4's hold: up to IBL's level, +25ms per 10 clean holds (not 20), and it never steps down.
+STAGE4_QUIESCENCE_CEILING_S = QUIESCENCE_CEILING_S   # 0.55s
+STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP = 10
 
 # The response threshold's fallback for Stages 3-5 when a subject's state has no
 # 'threshold_fraction' yet (normally Stage 2 has set it): one value for all three (spec B9), Stage
@@ -225,8 +228,8 @@ THRESHOLD_FRACTION_DEFAULT = 1.0
 # more same-side clicks. Cue extension becomes its own stage (Stage 6, not built).
 CUE_DURATION_S = 0.35
 
-# No ITI staircase after Stage 2 (2026-11-11 spec A2): Stages 3-5 use a fixed VAR_ITI_S = 1.5s and
-# VAR_INCORRECT_ITI_S = 4.0s. The former STAGE34_ITI_* ramp (1.5 -> 3.0s) is gone.
+# No ITI staircase after Stage 2 (2026-11-11 spec A2): Stages 3-4 use a fixed VAR_ITI_S = 1.5s and
+# VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19 in Stage 3, 2026-12-04 in Stage 4). The former STAGE34_ITI_* ramp (1.5 -> 3.0s) is gone.
 
 
 class BoundedStaircase(object):
@@ -288,10 +291,12 @@ class QuiescenceStaircase(object):
     100ms in Stage 1, and in Stage 2 until that stage's own movement-threshold staircase steps up
     at least once within a session (a one-way 'quiescence_unlocked' latch, persisted in
     StageState) -- staircasing then begins the NEXT session and continues uninterrupted through
-    Stage 2/3/4/5: +25ms per 20 consecutive successful initiations (no reset during that trial's
+    Stage 2/3/4: +25ms per 20 consecutive successful initiations (no reset during that trial's
     quiescence hold), -25ms per 5 consecutive resets, floor QUIESCENCE_FLOOR_S, ceiling
-    QUIESCENCE_CEILING_S (0.55s, IBL). Same consecutive-counter/streak-reset shape as
-    ThresholdStaircase above.
+    STAGE234_QUIESCENCE_CEILING_S in Stages 2-3. Stage 4 (since 2026-12-04) passes
+    successes_to_step_up=10, step_down=False and ceiling 0.55s (IBL): +25ms per 10 clean holds,
+    and a reset only breaks the streak, never lowers the hold. Same consecutive-counter/
+    streak-reset shape as ThresholdStaircase above.
     A trial's actual quiescence duration is drawn fresh each trial by draw_quiescence_hold(current_s)
     -- current_s here is the distribution's scale parameter, not a fixed per-trial duration.
 
@@ -299,8 +304,11 @@ class QuiescenceStaircase(object):
     ThresholdStaircase. """
 
     def __init__(self, current_s, consecutive_successes=0, consecutive_failures=0,
-                 ceiling_s=QUIESCENCE_CEILING_S):
+                 ceiling_s=QUIESCENCE_CEILING_S,
+                 successes_to_step_up=QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=True):
         self.ceiling_s = ceiling_s
+        self.successes_to_step_up = successes_to_step_up
+        self.step_down = step_down
         self.current_s = min(current_s, ceiling_s)
         self.consecutive_successes = consecutive_successes
         self.consecutive_failures = consecutive_failures
@@ -311,14 +319,16 @@ class QuiescenceStaircase(object):
         if success:
             self.consecutive_successes += 1
             self.consecutive_failures = 0
-            if self.consecutive_successes >= QUIESCENCE_SUCCESSES_TO_STEP_UP:
-                self.current_s = min(self.ceiling_s, self.current_s + QUIESCENCE_STEP_UP_S)
+            if self.consecutive_successes >= self.successes_to_step_up:
+                self.current_s = round(min(self.ceiling_s, self.current_s + QUIESCENCE_STEP_UP_S), 6)
                 self.consecutive_successes = 0
         else:
             self.consecutive_failures += 1
             self.consecutive_successes = 0
-            if self.consecutive_failures >= QUIESCENCE_FAILURES_TO_STEP_DOWN:
-                self.current_s = max(QUIESCENCE_FLOOR_S, self.current_s - QUIESCENCE_STEP_DOWN_S)
+            if not self.step_down:
+                self.consecutive_failures = 0
+            elif self.consecutive_failures >= QUIESCENCE_FAILURES_TO_STEP_DOWN:
+                self.current_s = round(max(QUIESCENCE_FLOOR_S, self.current_s - QUIESCENCE_STEP_DOWN_S), 6)
                 self.consecutive_failures = 0
 
 
@@ -370,74 +380,27 @@ class WarmupGate(object):
 
 
 def stage4_gates_met(accuracy_aos, abort_rate, trial_count, trial_count_gate=200,
-                     click_criterion_met=False):
+                     click_criterion_met=False, response_threshold_fraction=None,
+                     quiescence_s=None):
     """ training_protocol.md Stage 4 (formerly "Stage 3" before a new Stage 3 -- tone-side
     association -- was inserted) advancement: >70% correct at gamma=+-1.0 (AOS), abort rate
     <20%, >200 trials/session. Unlike Stage 2's gate (stage2_simple_gates_met -- deliberately
     partial, since Stage 2's real criterion is a deferred statistical test), this covers Stage 4's
     ENTIRE doc-specified advancement criterion; no separate human-judgment component. Caller
-    tracks the "three consecutive sessions" requirement itself (same StageState-backed history
-    list pattern as sessions_trial_count_history elsewhere), this only checks one session's own
-    gates. accuracy_aos/abort_rate must already exclude warmup/repeat trials (see
+    finishes Stage 4 on the first session that meets these (since 2026-12-04; it was three
+    consecutive sessions). accuracy_aos/abort_rate must already exclude warmup/repeat trials (see
     stage4_clicks_direction.py's own trial classification) -- this function trusts its inputs,
     it doesn't re-derive them from raw trial data.
     Since 2026-11-11 (spec A7) the session must also meet the click-weight criterion
-    (choice_regression.py): accuracy alone can't show the animal is using the clicks. """
+    (choice_regression.py): accuracy alone can't show the animal is using the clicks.
+    Since 2026-12-04 (Stage 5 folded in) both staircases must also be at their finals: response
+    threshold >= STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION and hold scale at
+    STAGE4_QUIESCENCE_CEILING_S. None (not passed) fails the gate. trial_count >= the gate. """
+    response_at_final = (response_threshold_fraction is not None and response_threshold_fraction
+                         >= STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION - 1e-9)
+    quiescence_at_final = (quiescence_s is not None
+                           and quiescence_s >= STAGE4_QUIESCENCE_CEILING_S - 1e-9)
     return (accuracy_aos > STAGE4_ACCURACY_GATE and abort_rate < STAGE4_ABORT_RATE_GATE
-            and trial_count > trial_count_gate and bool(click_criterion_met))
+            and trial_count >= trial_count_gate and bool(click_criterion_met)
+            and response_at_final and quiescence_at_final)
 
-
-def stage5_gates_met(response_threshold_fraction, quiescence_s, accuracy_aos, abort_rate,
-                      trial_count, trial_count_gate=200):
-    """ training_protocol.md Stage 5 (formerly "Stage 4" before a new Stage 3 was inserted)
-    advancement: both staircases at final values (response threshold >=
-    STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION of edge azimuth, quiescence at QUIESCENCE_CEILING_S),
-    >70% correct at gamma=+-1.0, abort rate <25%, >=200 trials/session. Caller tracks the "two
-    consecutive sessions" requirement itself.
-
-    NOTE: since quiescence now starts staircasing as early as Stage 2 (see QuiescenceStaircase's
-    own docstring) rather than being introduced fresh at Stage 5, `quiescence_at_final` may already
-    be trivially True on Stage 5's very first session if Stage 2/3/4 already pushed it to
-    QUIESCENCE_CEILING_S. This is intended, not a bug -- Stage 5's own job in that case is just the
-    response-threshold staircase. """
-    response_at_final = response_threshold_fraction >= STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION
-    quiescence_at_final = quiescence_s >= QUIESCENCE_CEILING_S
-    return (response_at_final and quiescence_at_final and accuracy_aos > STAGE5_ACCURACY_GATE
-            and abort_rate < STAGE5_ABORT_RATE_GATE and trial_count >= trial_count_gate)
-
-
-def select_stage5_staircase_to_tighten(response_threshold_fraction, quiescence_s, last_advanced):
-    """ Tag B (training_protocol.md Revision 2 Appendix A): at most ONE of Stage 5's two
-    staircases (response threshold, quiescence) may tighten in any given SESSION -- running both
-    concurrently can compound-step the animal on a dimension it didn't earn, producing a
-    performance "collapse" that reads as the animal losing the task and makes a later drop
-    decision unattributable to either staircase specifically. The doc leaves the selection policy
-    itself open ("alternate across sessions, or prioritise whichever is further from final").
-
-    Policy chosen here: prioritize whichever parameter is furthest from ITS OWN final value,
-    normalized to a comparable 0.0-1.0 "fraction remaining" for each (response threshold's own
-    units are already a 0-1 fraction; quiescence's seconds are normalized against its own
-    floor-ceiling span) since the two staircases use different units and aren't otherwise
-    comparable; tie-break by alternating away from last_advanced (the previous session's own
-    choice -- 'response'/'quiescence'/None, read from persisted state).
-
-    Returns 'response' or 'quiescence' -- the caller applies record_outcome() calls to ONLY the
-    returned staircase's own object this session; the other staircase's counters may still be
-    tracked/logged, but its current_fraction/current_s must not change until a future session
-    selects it. """
-    response_remaining = (max(0.0, STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION
-                               - response_threshold_fraction) / STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION)
-    quiescence_span = QUIESCENCE_CEILING_S - QUIESCENCE_FLOOR_S
-    quiescence_remaining = max(0.0, QUIESCENCE_CEILING_S - quiescence_s) / quiescence_span
-
-    # A genuine tie between the two normalized "remaining" fractions should fall through to the
-    # alternation tie-break below, but comparing floats for EXACT equality is fragile -- it only
-    # happened to work for the floor/ceiling pair this was originally tuned against (0.1/0.5,
-    # which cancels out to bit-exact IEEE754 values here) and silently breaks for other pairs (e.g.
-    # 0.1/0.25) that don't cancel exactly. isclose() treats a near-enough tie as a real tie
-    # regardless of which floor/ceiling values are in play.
-    if math.isclose(response_remaining, quiescence_remaining, rel_tol=1e-9, abs_tol=1e-9):
-        return 'quiescence' if last_advanced == 'response' else 'response'
-    if response_remaining > quiescence_remaining:
-        return 'response'
-    return 'quiescence'

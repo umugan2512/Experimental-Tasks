@@ -13,7 +13,7 @@ discipline as poisson_clicks_test/validate_trial_scheduler.py. Tests:
      and the stage-ordering helpers
   7. QuiescenceStaircase (unlocked as early as Stage 2): step-up/step-down, floor/ceiling, same
      shape as Section 1
-  8. stage4_gates_met()/stage5_gates_met()/select_stage5_staircase_to_tighten() (Tag B policy)
+  8. stage4_gates_met() (with the former Stage 5 staircase targets)
   9. debiasing.HuDebiaser: always-right and win-stay/lose-shift agents earn ~16% / ~50%
   10. session_csv_parser.STREAM_KEYS fix: repeated VAL rows (e.g. WHEEL_POS) are retained as a
       list, not collapsed to the last value -- the additions.txt T3 regression this guards against
@@ -154,17 +154,18 @@ print("=" * 100)
 print("Section 2: grow_iti() / decay_gain() / grow_stage1_threshold()")
 print("=" * 100)
 
+# +0.3s per qualifying session since 2026-12-04 (was +0.1s): 0.5 -> 0.8 -> 1.1 -> 1.4 -> 1.5
 iti_after_9 = 0.5
-for _ in range(9):
+for _ in range(3):
     iti_after_9 = staircase.grow_iti(iti_after_9)
 iti_before_ceiling = abs(iti_after_9 - 1.4) < 1e-9
 iti_after_10 = staircase.grow_iti(iti_after_9)
 iti_at_ceiling = abs(iti_after_10 - 1.5) < 1e-9
 iti_past_ceiling = staircase.grow_iti(iti_after_10)
 iti_stays_at_ceiling = abs(iti_past_ceiling - 1.5) < 1e-9
-print("  ITI after 9 sessions from 0.5s (expect 1.4s): {0:.2f} -- {1}".format(
+print("  ITI after 3 sessions from 0.5s (expect 1.4s): {0:.2f} -- {1}".format(
     iti_after_9, iti_before_ceiling))
-print("  ITI after 10th session (expect ceiling 1.5s): {0:.2f} -- {1}".format(
+print("  ITI after the 4th session (expect ceiling 1.5s): {0:.2f} -- {1}".format(
     iti_after_10, iti_at_ceiling))
 print("  ITI never exceeds the 1.5s ceiling on further growth: {0}".format(
     iti_stays_at_ceiling))
@@ -202,9 +203,9 @@ print("  Stage 1 threshold never exceeds the 0.20 ceiling on further growth: {0}
     threshold_stays_at_ceiling))
 
 # session-level steps are rounded: no 0.9999999999999999 / 2.3999999999999995 in the state file
-steps_rounded = (staircase.grow_iti(0.9) == 1.0 and staircase.decay_gain(2.5) == 2.4
+steps_rounded = (staircase.grow_iti(0.9) == 1.2 and staircase.decay_gain(2.5) == 2.4
                  and staircase.grow_stage1_threshold(0.16) == 0.18)
-print("  grow_iti(0.9) == 1.0, decay_gain(2.5) == 2.4, grow_stage1_threshold(0.16) == 0.18 exactly: {0}".format(
+print("  grow_iti(0.9) == 1.2, decay_gain(2.5) == 2.4, grow_stage1_threshold(0.16) == 0.18 exactly: {0}".format(
     steps_rounded))
 section2_pass = steps_rounded and (iti_before_ceiling and iti_at_ceiling and iti_stays_at_ceiling and
                   gain_before_floor and gain_at_floor and gain_stays_at_floor and
@@ -568,7 +569,7 @@ section6_pass = (section6a_pass and section6b_pass and section6c_pass and sectio
 print("Section 6 result: {0}".format("PASS" if section6_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
-# Section 7: QuiescenceStaircase (unlocked as early as Stage 2, continuous through Stage 5) --
+# Section 7: QuiescenceStaircase (unlocked as early as Stage 2, continuous through Stage 4) --
 # same step-up/step-down/floor/ceiling shape as Section 1's ThresholdStaircase
 # ==================================================================================================
 
@@ -602,26 +603,58 @@ qs_floor_check = qs3.current_s >= staircase.QUIESCENCE_FLOOR_S - 1e-9
 print("  scale never drops below the {0}s floor after many resets (final={1:.3f}s): {2}".format(
     staircase.QUIESCENCE_FLOOR_S, qs3.current_s, qs_floor_check))
 
-section7_pass = qs_below_step and qs_stepped_up and qs_ceiling_check and qs_floor_check
+# Stage 4 (since 2026-12-04): +25ms per 10 clean holds up to 0.55s, never down.
+qs4 = staircase.QuiescenceStaircase(
+    current_s=0.25, ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
+    successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=False)
+for _ in range(9):
+    qs4.record_outcome(success=True)
+qs4_nine = abs(qs4.current_s - 0.25) < 1e-9
+qs4.record_outcome(success=True)
+qs4_ten = abs(qs4.current_s - 0.275) < 1e-9
+for _ in range(staircase.QUIESCENCE_FAILURES_TO_STEP_DOWN * 4):
+    qs4.record_outcome(success=False)
+qs4_never_down = abs(qs4.current_s - 0.275) < 1e-9 and qs4.consecutive_failures == 0
+for _ in range(9):
+    qs4.record_outcome(success=True)
+qs4.record_outcome(success=False)   # a break restarts the clean-hold count
+for _ in range(9):
+    qs4.record_outcome(success=True)
+qs4_streak_reset = abs(qs4.current_s - 0.275) < 1e-9
+for _ in range(500):
+    qs4.record_outcome(success=True)
+qs4_cap = abs(qs4.current_s - 0.55) < 1e-9
+qs4_clamped = staircase.QuiescenceStaircase(current_s=0.25).current_s == 0.25   # default unchanged
+print("  Stage 4 hold: 9 clean -> 0.25s, 10th -> 0.275s: {0} {1}".format(qs4_nine, qs4_ten))
+print("  Stage 4 hold: 20 broken holds never lower it: {0}".format(qs4_never_down))
+print("  Stage 4 hold: a broken hold restarts the count of 10: {0}".format(qs4_streak_reset))
+print("  Stage 4 hold: stops at 0.55s: {0} (final {1:.3f}s)".format(qs4_cap, qs4.current_s))
+section7_pass = (qs_below_step and qs_stepped_up and qs_ceiling_check and qs_floor_check
+                 and qs4_nine and qs4_ten and qs4_never_down and qs4_streak_reset and qs4_cap
+                 and qs4_clamped)
 print("Section 7 result: {0}".format("PASS" if section7_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
-# Section 8: stage4_gates_met() / stage5_gates_met() / select_stage5_staircase_to_tighten()
-# (formerly stage3_gates_met()/stage4_gates_met()/select_stage4_staircase_to_tighten(), before a
-# new Stage 3 was inserted)
+# Section 8: stage4_gates_met(), with the staircase targets Stage 5 had until it was folded into
+# Stage 4 (2026-12-04)
 # ==================================================================================================
 
 print()
 print("=" * 100)
-print("Section 8: Stage 4/5 gates + Tag B staircase selection")
+print("Section 8: Stage 4 gates (incl. the former Stage 5 staircase targets)")
 print("=" * 100)
 
+_s4_at_final = dict(response_threshold_fraction=0.90, quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
 s3_pass = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.10, trial_count=250,
-                                     click_criterion_met=True)
-s3_fail_click = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.10, trial_count=250)
-s3_fail_acc = staircase.stage4_gates_met(accuracy_aos=0.60, abort_rate=0.10, trial_count=250)
-s3_fail_abort = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.25, trial_count=250)
-s3_fail_trials = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.10, trial_count=150)
+                                     click_criterion_met=True, **_s4_at_final)
+s3_fail_click = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.10, trial_count=250,
+                                           **_s4_at_final)
+s3_fail_acc = staircase.stage4_gates_met(accuracy_aos=0.60, abort_rate=0.10, trial_count=250,
+                                         click_criterion_met=True, **_s4_at_final)
+s3_fail_abort = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.25, trial_count=250,
+                                           click_criterion_met=True, **_s4_at_final)
+s3_fail_trials = staircase.stage4_gates_met(accuracy_aos=0.75, abort_rate=0.10, trial_count=150,
+                                            click_criterion_met=True, **_s4_at_final)
 print("  Stage 4 gates: all met (75% acc, 10% abort, 250 trials) -> True: {0}".format(s3_pass))
 print("  Stage 4 gates: accuracy below 70% -> False: {0}".format(s3_fail_acc is False))
 print("  Stage 4 gates: abort rate above 20% -> False: {0}".format(s3_fail_abort is False))
@@ -629,47 +662,26 @@ print("  Stage 4 gates: trial count below 200 -> False: {0}".format(s3_fail_tria
 print("  Stage 4 gates: click-weight criterion not met -> False: {0}".format(s3_fail_click is False))
 section8a_pass = s3_pass and s3_fail_click is False and s3_fail_acc is False and s3_fail_abort is False and s3_fail_trials is False
 
-s4_pass = staircase.stage5_gates_met(
-    response_threshold_fraction=0.95, quiescence_s=staircase.QUIESCENCE_CEILING_S,
-    accuracy_aos=0.75, abort_rate=0.10, trial_count=250)
-s4_fail_resp = staircase.stage5_gates_met(
-    response_threshold_fraction=0.5, quiescence_s=staircase.QUIESCENCE_CEILING_S,
-    accuracy_aos=0.75, abort_rate=0.10, trial_count=250)
-s4_fail_quiescence = staircase.stage5_gates_met(
-    response_threshold_fraction=0.95, quiescence_s=0.2,
-    accuracy_aos=0.75, abort_rate=0.10, trial_count=250)
-print("  Stage 5 gates: both staircases at target -> True: {0}".format(s4_pass))
-print("  Stage 5 gates: response threshold not at target -> False: {0}".format(
-    s4_fail_resp is False))
-print("  Stage 5 gates: quiescence not at ceiling -> False: {0}".format(
-    s4_fail_quiescence is False))
-section8b_pass = s4_pass and s4_fail_resp is False and s4_fail_quiescence is False
-
-# Tag B: whichever parameter is furthest from its own final value wins; ties alternate.
-pick_response = staircase.select_stage5_staircase_to_tighten(
-    response_threshold_fraction=0.3, quiescence_s=0.45, last_advanced=None)
-pick_quiescence = staircase.select_stage5_staircase_to_tighten(
-    response_threshold_fraction=0.85, quiescence_s=0.15, last_advanced=None)
-print("  Tag B: response furthest from target -> picks 'response': {0}".format(
-    pick_response == 'response'))
-print("  Tag B: quiescence furthest from target -> picks 'quiescence': {0}".format(
-    pick_quiescence == 'quiescence'))
-
-# A genuine tie (both staircases equally far from final, on the SAME normalized 0-1 scale this
-# function itself uses) -- tie-break alternates away from last_advanced.
-tie_resp_frac = 0.5 * staircase.STAGE5_RESPONSE_THRESHOLD_FINAL_FRACTION
-tie_quiescence_s = staircase.QUIESCENCE_CEILING_S - 0.5 * (
-    staircase.QUIESCENCE_CEILING_S - staircase.QUIESCENCE_FLOOR_S)
-tie_break_from_response = staircase.select_stage5_staircase_to_tighten(
-    tie_resp_frac, tie_quiescence_s, last_advanced='response')
-tie_break_from_quiescence = staircase.select_stage5_staircase_to_tighten(
-    tie_resp_frac, tie_quiescence_s, last_advanced='quiescence')
-tie_break_correct = (tie_break_from_response == 'quiescence' and
-                      tie_break_from_quiescence == 'response')
-print("  Tag B: exact tie alternates away from last_advanced: {0}".format(tie_break_correct))
-
-section8c_pass = (pick_response == 'response' and pick_quiescence == 'quiescence' and
-                   tie_break_correct)
+# Stage 5 folded into Stage 4 (2026-12-04): its two staircases are now part of Stage 4's gate.
+s4_pass = staircase.stage4_gates_met(
+    accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True,
+    response_threshold_fraction=0.90, quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
+s4_fail_resp = staircase.stage4_gates_met(
+    accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True,
+    response_threshold_fraction=0.80, quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
+s4_fail_quiescence = staircase.stage4_gates_met(
+    accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True,
+    response_threshold_fraction=0.90, quiescence_s=0.525)
+s4_fail_missing = staircase.stage4_gates_met(
+    accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True)
+print("  Stage 4 gates: both staircases at target -> True: {0}".format(s4_pass))
+print("  Stage 4 gates: response threshold 80% (< 90%) -> False: {0}".format(s4_fail_resp is False))
+print("  Stage 4 gates: hold 0.525s (< 0.55s) -> False: {0}".format(s4_fail_quiescence is False))
+print("  Stage 4 gates: staircase values not passed -> False: {0}".format(s4_fail_missing is False))
+section8b_pass = (s4_pass and s4_fail_resp is False and s4_fail_quiescence is False
+                  and s4_fail_missing is False)
+section8c_pass = not hasattr(staircase, 'stage5_gates_met')
+print("  Stage 5's gate and Tag B selection are gone: {0}".format(section8c_pass))
 section8_pass = section8a_pass and section8b_pass and section8c_pass
 print("Section 8 result: {0}".format("PASS" if section8_pass else "FAIL -- see checks above"))
 
@@ -1885,7 +1897,7 @@ print("Section 23 result: {0}".format("PASS" if section23_pass else "FAIL -- see
 
 print()
 print("=" * 100)
-print("Section 24: B10: Stages 2-4 cap the quiescence scale at 0.25s, Stage 5 at 0.55s")
+print("Section 24: B10: Stages 2-3 cap the quiescence scale at 0.25s, Stage 4 at 0.55s")
 print("=" * 100)
 
 _q24 = staircase.QuiescenceStaircase(current_s=0.2, ceiling_s=staircase.STAGE234_QUIESCENCE_CEILING_S)
@@ -1899,15 +1911,18 @@ cap5_ok = abs(_q24b.current_s - 0.55) < 1e-9
 _q24c = staircase.QuiescenceStaircase(current_s=0.4, ceiling_s=staircase.STAGE234_QUIESCENCE_CEILING_S)
 clamp_ok = abs(_q24c.current_s - 0.25) < 1e-9
 _src24 = {}
-for _stage_dir in ('stage2_threshold_staircase', 'stage3_tone_side_association', 'stage4_clicks_direction',
-                   'stage5_resume_staircases'):
+for _stage_dir in ('stage2_threshold_staircase', 'stage3_tone_side_association', 'stage4_clicks_direction'):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', _stage_dir, _stage_dir + '.py'),
               encoding='utf-8') as _f:
-        _src24[_stage_dir] = 'STAGE234_QUIESCENCE_CEILING_S' in _f.read()
-wiring_ok = (_src24['stage2_threshold_staircase'] and _src24['stage3_tone_side_association']
-             and _src24['stage4_clicks_direction'] and not _src24['stage5_resume_staircases'])
-print("  Stage 2-4 staircase stops at 0.25s: {0}; default (Stage 5) stops at 0.55s: {1}; a saved 0.40s "
-      "is clamped to 0.25s in Stages 2-4: {2}; Stages 2-4 pass the cap, Stage 5 doesn't: {3} {4}".format(
+        _text24 = _f.read()
+        _src24[_stage_dir] = ('234' if 'STAGE234_QUIESCENCE_CEILING_S' in _text24 else
+                              '4' if 'STAGE4_QUIESCENCE_CEILING_S' in _text24 else None)
+wiring_ok = (_src24['stage2_threshold_staircase'] == '234'
+             and _src24['stage3_tone_side_association'] == '234'
+             and _src24['stage4_clicks_direction'] == '4'
+             and abs(staircase.STAGE4_QUIESCENCE_CEILING_S - 0.55) < 1e-9)
+print("  Stage 2-3 staircase stops at 0.25s: {0}; Stage 4's (default) stops at 0.55s: {1}; a saved 0.40s "
+      "is clamped to 0.25s in Stages 2-3: {2}; Stages 2-3 pass the 0.25s cap, Stage 4 its 0.55s: {3} {4}".format(
           cap234_ok, cap5_ok, clamp_ok, wiring_ok, _src24))
 section24_pass = cap234_ok and cap5_ok and clamp_ok and wiring_ok
 
@@ -1917,13 +1932,13 @@ print("Section 24 result: {0}".format("PASS" if section24_pass else "FAIL -- see
 
 print()
 print("=" * 100)
-print("Section 25: A2: fixed ITIs in Stages 3-5 (correct 1.5s, error 4.0s), no ITI staircase")
+print("Section 25: A2: fixed ITIs in Stages 3-4 (correct 1.5s, error 7.0s), no ITI staircase")
 print("=" * 100)
 
 import re as _re25
 _TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 STAGE_DIRS = {1: 'stage1_wheel_shaping', 2: 'stage2_threshold_staircase', 3: 'stage3_tone_side_association',
-              4: 'stage4_clicks_direction', 5: 'stage5_resume_staircases'}
+              4: 'stage4_clicks_direction'}   # Stage 5 was folded into Stage 4 on 2026-12-04
 
 
 def stage_source(stage):
@@ -1939,13 +1954,13 @@ def stage_var(stage, name):
 
 
 iti_checks = {}
-for _st in (3, 4, 5):
+for _st in (3, 4):
     _src = stage_source(_st)
-    iti_checks[_st] = (stage_var(_st, 'VAR_ITI_S') == 1.5 and stage_var(_st, 'VAR_INCORRECT_ITI_S') == (7.0 if _st == 3 else 4.0)
+    iti_checks[_st] = (stage_var(_st, 'VAR_ITI_S') == 1.5 and stage_var(_st, 'VAR_INCORRECT_ITI_S') == 7.0
                        and 'iti_staircase' not in _src and "state.set('iti_s'" not in _src
                        and "register_value('ITI_RESET_FROM_S'" in _src
                        and ('state_timer=iti_this_trial' in _src or 'state_timer=VAR_ITI_S' in _src))
-print("  Stages 3-5: VAR_ITI_S 1.5, VAR_INCORRECT_ITI_S 7.0 (Stage 3) / 4.0, no ITI staircase, never write 'iti_s', "
+print("  Stages 3-4: VAR_ITI_S 1.5, VAR_INCORRECT_ITI_S 7.0, no ITI staircase, never write 'iti_s', "
       "register ITI_RESET_FROM_S: {0}".format(iti_checks))
 _ns25 = {'VAR_ITI_S': 1.5}
 for _saved, _want in ((2.25, 2.25), (1.5, None), (1.3, None), (None, None)):
@@ -1971,16 +1986,21 @@ print("Section 26: A4: an abort costs the error ITI (AbortITI = VAR_INCORRECT_IT
 print("=" * 100)
 
 abort_checks = {}
-for _st in (3, 4, 5):
+for _st in (3, 4):
     _src = stage_source(_st)
     _abort_iti = _re25.search(r"state_name='AbortITI',\s*state_timer=(\w+)", _src)
     abort_checks[_st] = ('VAR_ABORT_TIMEOUT' not in _src
                          and 'abort_timeout_this_trial = VAR_INCORRECT_ITI_S' in _src
                          and _abort_iti is not None and _abort_iti.group(1) == 'abort_timeout_this_trial'
                          and "runner.register('ABORT_ITI_S', abort_timeout_this_trial)" in _src)
-print("  Stages 3-5: AbortITI lasts VAR_INCORRECT_ITI_S, no VAR_ABORT_TIMEOUT_* left, ABORT_ITI_S "
+print("  Stages 3-4: AbortITI lasts VAR_INCORRECT_ITI_S, no VAR_ABORT_TIMEOUT_* left, ABORT_ITI_S "
       "registered: {0}".format(abort_checks))
-section26_pass = all(abort_checks.values())
+punish_checks = {_st: ('VAR_PUNISH_FLASH = False' in stage_source(_st)
+                       and 'state_timer=PUNISH_STATE_S' in stage_source(_st)
+                       and 'output_actions=PUNISH_OUTPUTS' in stage_source(_st)) for _st in (3, 4)}
+print("  Stages 3-4: no LED / screen flash on errors and aborts (0s punish states, SoftCode only): "
+      "{0}".format(punish_checks))
+section26_pass = all(abort_checks.values()) and all(punish_checks.values())
 
 print("Section 26 result: {0}".format("PASS" if section26_pass else "FAIL -- see checks above"))
 
@@ -1992,7 +2012,7 @@ print("Section 27: A5: J2 (crossing -> dot offset) is 0.3-0.6s in every stage, f
 print("=" * 100)
 
 j2_checks = {}
-for _st in (1, 2, 3, 4, 5):
+for _st in (1, 2, 3, 4):
     _src = stage_source(_st)
     j2_checks[_st] = ('VAR_DOT_DISAPPEAR_MIN_S = staircase.DOT_DISAPPEAR_MIN_S' in _src
                       and 'VAR_DOT_DISAPPEAR_MAX_S = staircase.DOT_DISAPPEAR_MAX_S' in _src
@@ -2012,8 +2032,8 @@ print("Section 28: A6: initial cue 0.35s, and every trial's cue window has a cli
 print("=" * 100)
 
 import click_train_v2 as _ct28
-cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(5))
-print("  Stage 3/4 cue starts (and floors) at 0.35s, Stage 5's fixed cue is 0.35s: {0}".format(cue_ok))
+cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(4))
+print("  Stage 3/4 cue is fixed at 0.35s: {0}".format(cue_ok))
 _rng28 = np.random.RandomState(28)
 _n, _resampled, _empty = 20000, 0, 0
 for _ in range(_n):
@@ -2037,8 +2057,7 @@ mig_checks = []
 for _st in (3, 4):
     _src = stage_source(_st)
     mig_checks.append("register_value('STIM_DURATION_RESET_FROM_S'" in _src and 'draw_trial_clicks_with_cue' in _src)
-mig_checks.append('draw_trial_clicks_with_cue' in stage_source(5))
-print("  Stages 3-5 draw through draw_trial_clicks_with_cue, Stages 3/4 log a raised saved cue: {0}".format(mig_checks))
+print("  Stages 3-4 draw through draw_trial_clicks_with_cue, Stages 3/4 log a raised saved cue: {0}".format(mig_checks))
 section28_pass = cue_ok and resample_ok and tail_ok and all(mig_checks)
 
 print("Section 28 result: {0}".format("PASS" if section28_pass else "FAIL -- see checks above"))
@@ -2047,11 +2066,11 @@ print("Section 28 result: {0}".format("PASS" if section28_pass else "FAIL -- see
 
 print()
 print("=" * 100)
-print("Section 29: B3: the cue is fixed at 0.35s in Stages 3-5 (no cue-duration staircase)")
+print("Section 29: B3: the cue is fixed at 0.35s in Stages 3-4 (no cue-duration staircase)")
 print("=" * 100)
 
 cue_fixed = {}
-for _st in (3, 4, 5):
+for _st in (3, 4):
     _src = stage_source(_st)
     cue_fixed[_st] = ('VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in _src
                       and 'stim_duration_staircase' not in _src and "state.set('stim_duration_s'" not in _src
@@ -2060,7 +2079,7 @@ for _st in (3, 4, 5):
 for _st in (3, 4):
     cue_fixed['reset logged %d' % _st] = "register_value('STIM_DURATION_RESET_FROM_S'" in stage_source(_st)
 gone_ok = not any(hasattr(staircase, n) for n in ('new_stim_duration_staircase', 'STAGE34_STIM_DURATION_STARTING_S'))
-print("  Stages 3-5 play VAR_STIM_DURATION_S = CUE_DURATION_S, never write 'stim_duration_s', "
+print("  Stages 3-4 play VAR_STIM_DURATION_S = CUE_DURATION_S, never write 'stim_duration_s', "
       "Stage 3/4 log a leftover saved value: {0}; staircase.py has no cue ramp: {1}".format(cue_fixed, gone_ok))
 section29_pass = all(cue_fixed.values()) and gone_ok and staircase.CUE_DURATION_S == 0.35
 
@@ -2074,7 +2093,7 @@ print("Section 30: B8: the error flash comes 0.7-1.0s after the error crossing, 
 print("=" * 100)
 
 flash_checks = {}
-for _st in (3, 4, 5):
+for _st in (3, 4):
     _src = stage_source(_st)
     _m = _re25.search(r"state_name='ErrorConsumption',\s*state_timer=(\w+),\s*state_change_conditions=\{([^}]*)\}", _src)
     flash_checks[_st] = (stage_var(_st, 'VAR_ERROR_FLASH_DELAY_MIN_S') == 0.7
@@ -2082,7 +2101,7 @@ for _st in (3, 4, 5):
                          and _m is not None and _m.group(1) == 'error_flash_delay_s' and 'Port1In' not in _m.group(2)
                          and "runner.register('ERROR_FLASH_DELAY_S', error_flash_delay_s)" in _src)
 after_j2 = stage_var(3, 'VAR_ERROR_FLASH_DELAY_MIN_S') >= staircase.DOT_DISAPPEAR_MAX_S + 0.1 - 1e-9
-print("  Stages 3-5: ErrorConsumption lasts error_flash_delay_s ~ U(0.7, 1.0), no Port1In exit, delay "
+print("  Stages 3-4: ErrorConsumption lasts error_flash_delay_s ~ U(0.7, 1.0), no Port1In exit, delay "
       "registered: {0}; the flash starts >= 100ms after the latest dot offset: {1}".format(flash_checks, after_j2))
 section30_pass = all(flash_checks.values()) and after_j2
 
@@ -2092,12 +2111,12 @@ print("Section 30 result: {0}".format("PASS" if section30_pass else "FAIL -- see
 
 print()
 print("=" * 100)
-print("Section 31: B9: one threshold_fraction fallback for Stages 3-5")
+print("Section 31: B9: one threshold_fraction fallback for Stages 3-4")
 print("=" * 100)
 
 tf_checks = {_st: "'threshold_fraction': staircase.THRESHOLD_FRACTION_DEFAULT" in stage_source(_st)
-             for _st in (3, 4, 5)}
-print("  Stages 3-5 fall back to staircase.THRESHOLD_FRACTION_DEFAULT ({0}): {1}".format(
+             for _st in (3, 4)}
+print("  Stages 3-4 fall back to staircase.THRESHOLD_FRACTION_DEFAULT ({0}): {1}".format(
     staircase.THRESHOLD_FRACTION_DEFAULT, tf_checks))
 section31_pass = all(tf_checks.values()) and staircase.THRESHOLD_FRACTION_DEFAULT == 1.0
 
@@ -2122,18 +2141,18 @@ print("Section 32 result: {0}".format("PASS" if section32_pass else "FAIL -- see
 
 print()
 print("=" * 100)
-print("Section 33: B2: Stages 4/5 draw sides from the Hu debiaser and persist its history")
+print("Section 33: B2: Stage 4 draws sides from the Hu debiaser and persist its history")
 print("=" * 100)
 
 hu_checks = {}
-for _st in (4, 5):
+for _st in (4,):
     _src = stage_source(_st)
     hu_checks[_st] = ('debiaser.next_side(np.random)' in _src and 'next_side_after_error' not in _src
                       and 'VAR_DEBIAS_REPEAT_PROB' not in _src and "state.set('hu_debias_history'" in _src
                       and all("runner.register('%s'" % k in _src for k in
                               ('P_RIGHT_TARGET', 'E_RIGHT', 'E_LEFT', 'F_RIGHT_EMPIRICAL'))
                       and "trial_type = 'repeat'" in _src)
-print("  Stages 4/5: Hu sides, P_RIGHT_TARGET/E_RIGHT/E_LEFT/F_RIGHT_EMPIRICAL registered, history "
+print("  Stage 4: Hu sides, P_RIGHT_TARGET/E_RIGHT/E_LEFT/F_RIGHT_EMPIRICAL registered, history "
       "saved, abort re-offer kept: {0}".format(hu_checks))
 section33_pass = all(hu_checks.values())
 
@@ -2248,7 +2267,8 @@ def _wsls35(side, prev):
     return prev[0] if prev[1] else ('L' if prev[0] == 'R' else 'R')
 
 
-# A click-following agent climbs 0 -> 5 and becomes advance-ready.
+# A click-following agent climbs 0 -> 2 and becomes advance-ready after one qualifying session at
+# the last step (the schedule is 0.8/0.4/0.2 since 2026-12-04).
 _p = dict(_s3.DEFAULT_PROGRESS)
 _steps, _adv_at = [_p['fade_step']], None
 for _sess in range(12):
@@ -2256,16 +2276,17 @@ for _sess in range(12):
     _steps.append(_p['fade_step'])
     if _adv and _adv_at is None:
         _adv_at = _sess + 1
-climb_ok = _steps[:6] == [0, 1, 2, 3, 4, 5] and _adv_at == 7
+climb_ok = _steps[:4] == [0, 1, 2, 2] and _adv_at == 3
 print("  85% click-follower: fade steps by session {0}, advance-ready after session {1}: {2}".format(
-    _steps[:8], _adv_at, climb_ok))
+    _steps[:5], _adv_at, climb_ok))
 excl_ok = _rows == _nmain
 print("  the regression is fitted on main non-correction trials only ({0} rows = {1} main trials): "
       "{2}".format(_rows, _nmain, excl_ok))
 
-# A click-blind win-stay/lose-shift agent: ~64% at step 0, ~50% at step 4, never qualifies.
+# A click-blind win-stay/lose-shift agent: ~64% at step 0, ~55% at the last step (p_corr 0.2), never
+# qualifies.
 _wsls_rates, _wsls_met = {}, []
-for _step in (0, 4):
+for _step in (0, 2):
     _rates = []
     for _ in range(15):
         _pp = dict(_s3.DEFAULT_PROGRESS)
@@ -2274,19 +2295,19 @@ for _step in (0, 4):
         _rates.append(_rate)
         _wsls_met.append(bool(_fit and _fit['criterion_met']))
     _wsls_rates[_step] = float(np.mean(_rates))
-wsls_ok = (abs(_wsls_rates[0] - 0.64) < 0.03 and abs(_wsls_rates[4] - 0.50) < 0.03 and not any(_wsls_met))
-print("  win-stay/lose-shift: rewarded {0:.1%} at step 0 (expect ~64%), {1:.1%} at step 4 (expect 50%), "
+wsls_ok = (abs(_wsls_rates[0] - 0.64) < 0.03 and abs(_wsls_rates[2] - 0.55) < 0.03 and not any(_wsls_met))
+print("  win-stay/lose-shift: rewarded {0:.1%} at step 0 (expect ~64%), {1:.1%} at step 2 (expect ~55%), "
       "criterion met in {2} of {3} sessions: {4}".format(
-          _wsls_rates[0], _wsls_rates[4], sum(_wsls_met), len(_wsls_met), wsls_ok))
+          _wsls_rates[0], _wsls_rates[2], sum(_wsls_met), len(_wsls_met), wsls_ok))
 
 # Step back after 2 consecutive sessions with z < 1; a None z (too few trials) changes nothing.
-_q = dict(_s3.DEFAULT_PROGRESS, fade_step=3, criterion_ever_met=True)
+_q = dict(_s3.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
 _q, _, _, _ = _s3.end_session(_q, False, 0.5, False)
 _mid = _q['fade_step']
 _q, _, _, _ = _s3.end_session(_q, False, None, False)
 _q, _, _, _ = _s3.end_session(_q, False, 0.2, False)
-stepback_ok = _mid == 3 and _q['fade_step'] == 2 and _q['low_z_streak'] == 0
-print("  two sessions with z < 1 step back one step (3 -> 2), a no-fit session doesn't break the "
+stepback_ok = _mid == 2 and _q['fade_step'] == 1 and _q['low_z_streak'] == 0
+print("  two sessions with z < 1 step back one step (2 -> 1), a no-fit session doesn't break the "
       "streak: {0}".format(stepback_ok))
 
 # Reserve scaffold: on after 4 sessions at step 0 without the criterion, fades out over 4 qualifying
@@ -2310,8 +2331,11 @@ flag_ok = _flags == [False] * 7 + [True] and not _flag4
 print("  reserve asymmetric threshold: on after 4 sessions at step 0 ({0}), fades (asym, fade) {1} then "
       "step 1 ({2}); speaker-check flag only at session 8 ({3})".format(on_ok, _asym_trace, fade_ok, flag_ok))
 frac_ok = (_s3.asym_fractions(0) == (0.40, 1.30) and _s3.asym_fractions(None) == (1.0, 1.0)
-           and _s3.FADE_P_CORR == (0.8, 0.6, 0.4, 0.2, 0.0, 0.0) and _s3.tail_mode(5) == 'dot_onset'
-           and _s3.tail_mode(4) == 'crossing')
+           and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'dot_onset'
+           and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 1
+           # a step saved under the old 6-step schedule is clamped to the last step
+           and _s3.tail_mode(5) == 'dot_onset' and _s3.p_corr(5) == 0.2
+           and _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2])
 _src3 = stage_source(3)
 _cue_complete = _re25.search(r"state_name='CueComplete',.*?output_actions=(\[[^\]]*\])", _src3, _re25.S)
 wiring_ok = (_cue_complete is not None and _cue_complete.group(1) == '[]'
@@ -2358,13 +2382,13 @@ print("  perfect -> criterion at 20 ({0}, {1}); 67% -> cap at 60 ({2}, {3}); sid
           _perfect.exit_reason, _perfect.n_drawn, _bad.exit_reason, _bad.n_drawn, _biased.exit_reason,
           _late.exit_reason, _late.n_drawn, warm_ok))
 warm_wired = {}
-for _st in (3, 4, 5):
+for _st in (3, 4):
     _src = stage_source(_st)
     warm_wired[_st] = ('staircase.WarmupGate(' in _src and 'warmup.next_is_warmup()' in _src
                        and 'warmup.record(side, correct)' in _src and 'warmup_target' not in _src
                        and stage_var(_st, 'VAR_WARMUP_TRIAL_MAX') == 60
                        and "runner.register('WARMUP_EXIT_REASON'" in _src)
-print("  Stages 3-5 use the gate and register WARMUP_EXIT_REASON: {0}".format(warm_wired))
+print("  Stages 3-4 use the gate and register WARMUP_EXIT_REASON: {0}".format(warm_wired))
 section36_pass = warm_ok and all(warm_wired.values())
 
 print("Section 36 result: {0}".format("PASS" if section36_pass else "FAIL -- see checks above"))
@@ -2380,7 +2404,7 @@ import io
 import openpyxl as _ox37
 _col_keys = {k for k, _l in build_training_log.COLUMNS}
 _persisted = set()
-for _st in (1, 2, 3, 4, 5):
+for _st in (1, 2, 3, 4):
     _persisted.update(_re25.findall(r"state\.set\('(\w+)'", stage_source(_st)))
 _unmapped = sorted(k for k in _persisted if k not in build_training_log.STATE_KEY_COLUMNS)
 _bad_cols = sorted(c for c in build_training_log.STATE_KEY_COLUMNS.values() if c and c not in _col_keys)

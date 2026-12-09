@@ -11,7 +11,8 @@ Mouse profile (env vars, all optional):
   SOAK_P_REPEAT   P(repeat its last turn) -- a perseverating mouse
   SOAK_P_NOMOVE   P(no turn in the choice window), default 0.15
   SOAK_P_EARLY    P(turn before the dot), default 0.05
-  SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-5 abort), default 0.03
+  SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-4 abort), default 0.03
+  SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
   SOAK_STATE_FILE  path: loaded at start, written by the stage's save(), so runs chain like days
@@ -189,7 +190,10 @@ def mouse_plan(state, conds):
     """Returns f(t_in_state) -> event name or None, and moves the wheel accordingly."""
     rot = [e for e in conds if str(e).startswith('RotaryEncoder')]
     if state == 'WaitQuiescence':
-        jig = random.uniform(0.0, 0.5)
+        # jiggles past the 4deg steady band at the start of the hold (a broken hold), unless
+        # SOAK_P_HOLD_STILL says this trial's hold is clean
+        still = random.random() < float(os.environ.get('SOAK_P_HOLD_STILL', '0'))
+        jig = 0.0 if still else random.uniform(0.0, 0.5)
         def f(t):
             if t < jig and int(t * 50) % 2 == 0: SER.pos_ticks = random.choice((-16, 16))
             elif t < jig: SER.pos_ticks = 0
