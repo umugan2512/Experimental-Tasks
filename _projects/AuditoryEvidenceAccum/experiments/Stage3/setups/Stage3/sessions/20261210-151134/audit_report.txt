@@ -1,0 +1,25 @@
+AUDIT 20261210-151134
+[PASS] reward only after the dot is painted  --  335 trials ok
+[PASS] dot never frozen before its trial  --  ok
+[PASS] dot visible on every painted trial  --  ok
+[PASS] Bpod machine running >= 99% of the session, excluding handovers  --  100.0% (raw 98.9%); between-machine gaps median 50ms, max 107ms
+[PASS] WHEEL_POS has no gap > 100ms  --  0 gaps; longest 0.05s at t=1489.2s; 127 rows/s
+[PASS] WHEEL_POS rows in time order  --  0 out of order
+[PASS] no wheel samples lost (module-clock gap < 100ms, never backward)  --  longest 50.3ms, 0 backward step(s), 189593 samples
+[PASS] wheel module timestamps advance (no run of one time while moving)  --  0 sample(s) with a frozen timestamp
+[PASS] wheel module->PC clock map stable (detrended p95-p5 < 5ms)  --  0.19ms around a +22.6ppm drift, 1 stream epoch(s)
+[PASS] no CSV-wide silence > 0.5s  --  longest 0.08s after 15:23:51.847736
+[PASS] host->Bpod clock fit residual SD < 2ms (outliers <= 5%)  --  0.28ms (max 0.68ms) over 335 trials, drift -15.4ppm
+[PASS] camera frame gap < 150ms  --  max 51ms, 29.8fps realized
+[PASS] dot painted within 40ms of DotOn (p95)  --  p95 1.6ms (median 1.0ms, n=125)
+[PASS] dot frozen within 30ms of the outcome (p95)  --  p95 1.3ms (median 0.5ms, n=56)
+[PASS] no render-loop frame > 100ms  --  max 48.6ms (median 19.6ms, n=210)
+[PASS] between-machine gap < 150ms  --  max 72.9ms (median 36.0ms, n=209)
+[PASS] cue->choice machine gap < 150ms (Stage 3-5)  --  max 8.3ms (median 2.7ms, n=125)
+[INFO] rotary reader pauses (host side, no data loss if the check above passes)  --  max 69ms, median 8ms; > 50ms on 1 trial(s) (2)
+[PASS] dot offset painted within 50ms of its drawn J2 delay  --  measured - drawn: max 36.5ms, median 17.8ms; measured J2 rewarded 0.31-0.62s (n=70), unrewarded 0.33-0.61s (n=26)
+[INFO] longest garbage collection per trial (holds every thread)  --  max 1.1ms, median 0.3ms
+[PASS] rotary '#' marker logged on every trial that reached the response state  --  0/125 missing
+[PASS] no crash in the task (SESSION_ERROR / stderr traceback)  --  none
+[INFO] Bpod->PC SoftCode numbers  --  1=DotOnRequest,2=OutcomeFreeze,3=ErrorOrAbort
+[PASS] no warnings/errors logged  --  none
