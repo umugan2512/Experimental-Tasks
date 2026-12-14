@@ -1,0 +1,25 @@
+AUDIT 20261214-140928
+[PASS] reward only after the dot is painted  --  676 trials ok
+[PASS] dot never frozen before its trial  --  ok
+[PASS] dot visible on every painted trial  --  ok
+[PASS] Bpod machine running >= 99% of the session, excluding handovers  --  100.0% (raw 98.8%); between-machine gaps median 49ms, max 118ms
+[PASS] WHEEL_POS has no gap > 100ms  --  0 gaps; longest 0.05s at t=2707.0s; 111 rows/s
+[PASS] WHEEL_POS rows in time order  --  0 out of order
+[PASS] no wheel samples lost (module-clock gap < 100ms, never backward)  --  longest 50.4ms, 0 backward step(s), 301054 samples
+[PASS] wheel module timestamps advance (no run of one time while moving)  --  0 sample(s) with a frozen timestamp
+[PASS] wheel module->PC clock map stable (detrended p95-p5 < 5ms)  --  0.19ms around a +20.1ppm drift, 1 stream epoch(s)
+[PASS] no CSV-wide silence > 0.5s  --  longest 0.09s after 14:44:10.807671
+[PASS] host->Bpod clock fit residual SD < 2ms (outliers <= 5%)  --  0.28ms (max 0.70ms) over 672 trials, drift -12.9ppm; outliers: trial 144 +1.9ms, trial 209 +2.3ms, trial 497 +4.4ms, trial 570 +8.1ms
+[PASS] camera frame gap < 150ms  --  max 54ms, 29.8fps realized
+[PASS] dot painted within 40ms of DotOn (p95)  --  p95 1.5ms (median 1.0ms, n=270)
+[PASS] dot frozen within 30ms of the outcome (p95)  --  p95 16.2ms (median 0.5ms, n=209)
+[PASS] no render-loop frame > 100ms  --  max 71.5ms (median 16.9ms, n=406)
+[PASS] between-machine gap < 150ms  --  max 75.9ms (median 36.4ms, n=405)
+[PASS] cue->choice machine gap < 150ms (Stage 3-5)  --  max 5.9ms (median 2.7ms, n=270)
+[INFO] rotary reader pauses (host side, no data loss if the check above passes)  --  max 60ms, median 8ms; > 50ms on 1 trial(s) (2)
+[FAIL] dot offset painted within 50ms of its drawn J2 delay  --  measured - drawn: max 59.8ms, median 15.9ms; measured J2 rewarded 0.30-0.61s (n=175), unrewarded 0.34-0.63s (n=48)
+[INFO] longest garbage collection per trial (holds every thread)  --  max 2.8ms, median 0.3ms
+[PASS] rotary '#' marker logged on every trial that reached the response state  --  0/270 missing
+[PASS] no crash in the task (SESSION_ERROR / stderr traceback)  --  none
+[INFO] Bpod->PC SoftCode numbers  --  1=DotOnRequest,2=OutcomeFreeze,3=ErrorOrAbort
+[PASS] no warnings/errors logged  --  none
