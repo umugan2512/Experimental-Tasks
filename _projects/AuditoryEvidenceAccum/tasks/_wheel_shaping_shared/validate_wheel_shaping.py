@@ -2311,7 +2311,20 @@ print("  two sessions with z < 1 step back one step (2 -> 1), a no-fit session d
       "streak: {0}".format(stepback_ok))
 
 # Reserve scaffold: on after 4 sessions at step 0 without the criterion, fades out over 4 qualifying
-# sessions before step 1, triggers once; the flag comes at session 8.
+# sessions before step 1, triggers once; the flag comes at session 8. The scaffold is turned off
+# (RESERVE_ASYM_ENABLED = False, 2026-12-14): first check that, then test the logic enabled.
+_d = dict(_s3.DEFAULT_PROGRESS)
+for _ in range(4):
+    _d, _, _, _ = _s3.end_session(_d, False, 0.0, False)
+_saved, _ev_off, _, _ = _s3.end_session(dict(_s3.DEFAULT_PROGRESS, asym_step=0, asym_used=True),
+                                        False, 0.0, False)
+off_ok = (_s3.RESERVE_ASYM_ENABLED is False and _d['asym_step'] is None and not _d['asym_used']
+          and _saved['asym_step'] is None and _saved['asym_used']
+          and any('cleared' in e for e in _ev_off)
+          and "if stage3_scaffold.RESERVE_ASYM_ENABLED else None" in stage_source(3))
+print("  reserve asymmetric threshold OFF by default: never triggers, a saved step is cleared and "
+      "ignored by the task: {0}".format(off_ok))
+_s3.RESERVE_ASYM_ENABLED = True
 _r = dict(_s3.DEFAULT_PROGRESS)
 for _ in range(4):
     _r, _, _, _flag4 = _s3.end_session(_r, False, 0.0, False)
@@ -2328,6 +2341,7 @@ for _ in range(8):
     _f, _, _, _fl = _s3.end_session(_f, False, 0.0, False)
     _flags.append(_fl)
 flag_ok = _flags == [False] * 7 + [True] and not _flag4
+_s3.RESERVE_ASYM_ENABLED = False
 print("  reserve asymmetric threshold: on after 4 sessions at step 0 ({0}), fades (asym, fade) {1} then "
       "step 1 ({2}); speaker-check flag only at session 8 ({3})".format(on_ok, _asym_trace, fade_ok, flag_ok))
 frac_ok = (_s3.asym_fractions(0) == (0.40, 1.30) and _s3.asym_fractions(None) == (1.0, 1.0)
@@ -2347,7 +2361,8 @@ wiring_ok = (_cue_complete is not None and _cue_complete.group(1) == '[]'
              and not hasattr(staircase, 'Stage3Blocks') and not hasattr(staircase, 'stage3_gates_met'))
 print("  fade table / tail modes / asymmetric fractions: {0}; Stage 3 wiring (no STOP at CueComplete, "
       "no blocks, click-stop/fade/criterion VALs, correction + repeat trials): {1}".format(frac_ok, wiring_ok))
-section35_pass = (climb_ok and excl_ok and wsls_ok and stepback_ok and on_ok and fade_ok and flag_ok
+section35_pass = (climb_ok and excl_ok and wsls_ok and stepback_ok and off_ok and on_ok and fade_ok
+                  and flag_ok
                   and frac_ok and wiring_ok)
 
 print("Section 35 result: {0}".format("PASS" if section35_pass else "FAIL -- see checks above"))

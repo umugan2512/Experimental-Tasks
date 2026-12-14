@@ -745,6 +745,12 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     (+25ms per 10 clean holds, never down, cap 0.55s) both run every session; done after ONE
     session meeting `staircase.stage4_gates_met()` (now incl. both staircase targets), VALs
     `STAGE4_GATES_MET`/`STAGE4_ADVANCE_READY`. Stage 3's hold still stops at 0.25s.
+- **Stage 3's reserve asymmetric threshold is turned off (2026-12-14, per instruction;
+  `stage3_scaffold.RESERVE_ASYM_ENABLED = False`).** Its first real run (UM002, `20261214-140928`)
+  set the correct turn to 14° (40% of 35°) while the dot gain is sized to the nominal threshold, so
+  at the crossing the dot was only ~40% of the way to the screen edge. The task ignores a saved
+  `asym_step` and `end_session()` clears it. Don't re-enable it without sizing the dot gain to
+  the threshold actually in use (and the user ruled out a per-direction gain).
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,
