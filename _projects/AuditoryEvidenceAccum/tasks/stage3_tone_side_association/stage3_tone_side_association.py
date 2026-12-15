@@ -32,7 +32,10 @@ couldn't show whether the association existed.
   - Reserve scaffold: an asymmetric threshold (correct turn 40% of nominal, wrong 130%) if the
     criterion was never met by the end of session 4 at step 0, fading to symmetric in 4 qualifying
     sessions before step 1. Uses threshold slots 0/1 (the steady +-4deg ones, which no state machine
-    listens to -- quiescence is checked in Python). Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
+    listens to -- quiescence is checked in Python). OFF since 2026-12-14
+    (stage3_scaffold.RESERVE_ASYM_ENABLED): the dot gain is sized to the nominal threshold, so at a
+    40% correct-turn threshold the dot stopped well short of the screen edge (UM002). A saved
+    asym_step is ignored. Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
   - Advance to Stage 4 after 1 qualifying session at the last step (2 in a row until 2026-12-04).
 
@@ -386,7 +389,9 @@ if quiescence_unlocked:
 progress = dict(stage3_scaffold.DEFAULT_PROGRESS)
 progress.update(state.get('stage3_progress') or {})
 VAR_FADE_STEP = progress['fade_step']
-VAR_ASYM_STEP = progress['asym_step']              # None = symmetric threshold (the normal case)
+# None = symmetric threshold (the normal case). The reserve scaffold is turned off, so a saved step
+# is ignored (stage3_scaffold.RESERVE_ASYM_ENABLED); end_session() then clears it.
+VAR_ASYM_STEP = progress['asym_step'] if stage3_scaffold.RESERVE_ASYM_ENABLED else None
 VAR_P_CORR = stage3_scaffold.p_corr(VAR_FADE_STEP, VAR_ASYM_STEP)
 VAR_CLICK_TAIL_MODE = stage3_scaffold.tail_mode(VAR_FADE_STEP)
 VAR_ASYM_CORRECT_FRACTION, VAR_ASYM_WRONG_FRACTION = stage3_scaffold.asym_fractions(VAR_ASYM_STEP)

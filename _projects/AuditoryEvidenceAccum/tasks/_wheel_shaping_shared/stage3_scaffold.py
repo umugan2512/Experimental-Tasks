@@ -26,8 +26,13 @@ qualifying session at the last step (step 2).
 
 Reserve scaffold, an asymmetric threshold: if the criterion has never been met by the end of the
 4th session at step 0, the correct side needs 40% of the nominal turn and the wrong side 130%. It
-fades to symmetric in 4 steps on the same qualifying-session rule, before step 1 is allowed. Still
-never met by session 8: flag the animal (check speaker lateralisation and level at head position).
+fades to symmetric in 4 steps on the same qualifying-session rule, before step 1 is allowed.
+**OFF since 2026-12-14 (RESERVE_ASYM_ENABLED = False, per instruction):** its first real run (UM002,
+20261214-140928) put the correct-turn threshold at 14 deg while the dot gain stays sized to the
+nominal 35 deg, so the dot stopped ~40% of the way to the screen edge. A saved asym_step is ignored
+by the task and cleared at session end. The logic stays in place (and tested) for a re-enable.
+Still never met by session 8: flag the animal (check speaker lateralisation and level at head
+position).
 """
 
 FADE_P_CORR = (0.8, 0.4, 0.2)
@@ -40,6 +45,8 @@ LOW_Z = 1.0
 LOW_Z_SESSIONS_TO_STEP_BACK = 2
 ADVANCE_SESSIONS_AT_LAST_STEP = 1
 
+# The reserve asymmetric threshold is off (2026-12-14, per instruction): see the module docstring.
+RESERVE_ASYM_ENABLED = False
 RESERVE_TRIGGER_SESSIONS_AT_STEP0 = 4
 FLAG_SESSIONS = 8
 # Asymmetric-threshold steps 0-3 (4 = symmetric, i.e. off): fractions of the nominal response
@@ -113,6 +120,9 @@ def end_session(progress, qualifies, z_click, criterion_met):
     p.update(progress or {})
     p['fade_step'] = _clamp_step(p['fade_step'])
     events = []
+    if not RESERVE_ASYM_ENABLED and p['asym_step'] is not None:
+        p['asym_step'] = None   # the task ran symmetric anyway (it ignores a saved step)
+        events.append('asymmetric threshold cleared (reserve scaffold is turned off)')
     at_step0_before = p['fade_step'] == 0 and p['asym_step'] is None and not p['criterion_ever_met']
     p['sessions_run'] += 1
     if criterion_met:
@@ -146,7 +156,8 @@ def end_session(progress, qualifies, z_click, criterion_met):
 
     if at_step0_before and not p['criterion_ever_met']:
         p['sessions_at_step0'] += 1
-        if (p['sessions_at_step0'] >= RESERVE_TRIGGER_SESSIONS_AT_STEP0 and not p['asym_used']
+        if (RESERVE_ASYM_ENABLED
+                and p['sessions_at_step0'] >= RESERVE_TRIGGER_SESSIONS_AT_STEP0 and not p['asym_used']
                 and p['asym_step'] is None):
             p['asym_step'] = 0
             p['asym_used'] = True
