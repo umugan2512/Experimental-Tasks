@@ -173,6 +173,18 @@ class DotDisplay(object):
 
     def set_deg_to_px_gain(self, deg_to_px_gain):
         self._deg_to_px_gain = deg_to_px_gain
+        self._neg_deg_to_px_gain = None   # one gain for both directions (the normal case)
+
+    def set_deg_to_px_gains(self, neg_deg_to_px_gain, pos_deg_to_px_gain):
+        """ A separate gain for negative and positive wheel positions -- for a per-animal
+        direction-specific threshold, so the dot still reaches the edge at each direction's own
+        threshold. set_deg_to_px_gain() goes back to one gain. """
+        self._deg_to_px_gain = pos_deg_to_px_gain
+        self._neg_deg_to_px_gain = neg_deg_to_px_gain
+
+    def _gain_for(self, wheel_position_deg):
+        neg = getattr(self, '_neg_deg_to_px_gain', None)
+        return neg if (neg is not None and wheel_position_deg < 0) else self._deg_to_px_gain
 
     def clear(self):
         """ Blank/neutral screen -- call between trials, before a decision period starts. Also
@@ -186,7 +198,7 @@ class DotDisplay(object):
         deg_to_px_gain (an uncalibrated placeholder -- see module docstring) to convert wheel
         degrees to an on-screen pixel offset from center. """
         self._widget.set_dot_visible(True)
-        self._widget.set_x_offset(wheel_position_deg * self._deg_to_px_gain)
+        self._widget.set_x_offset(wheel_position_deg * self._gain_for(wheel_position_deg))
 
     def flash_white(self, duration_s):
         """ Non-blocking: arms a full-white background override (covering the whole window --
@@ -326,6 +338,18 @@ class MiddleScreenDotDisplay(object):
 
     def set_deg_to_px_gain(self, deg_to_px_gain):
         self._deg_to_px_gain = deg_to_px_gain
+        self._neg_deg_to_px_gain = None   # one gain for both directions (the normal case)
+
+    def set_deg_to_px_gains(self, neg_deg_to_px_gain, pos_deg_to_px_gain):
+        """ A separate gain for negative and positive wheel positions -- for a per-animal
+        direction-specific threshold, so the dot still reaches the edge at each direction's own
+        threshold. set_deg_to_px_gain() goes back to one gain. """
+        self._deg_to_px_gain = pos_deg_to_px_gain
+        self._neg_deg_to_px_gain = neg_deg_to_px_gain
+
+    def _gain_for(self, wheel_position_deg):
+        neg = getattr(self, '_neg_deg_to_px_gain', None)
+        return neg if (neg is not None and wheel_position_deg < 0) else self._deg_to_px_gain
 
     def clear(self):
         """ Blank/neutral active column (rest of the window stays black regardless) -- call
@@ -340,7 +364,7 @@ class MiddleScreenDotDisplay(object):
         deg_to_px_gain to convert wheel degrees to a pixel offset from the active column's own
         center. """
         self._widget.set_dot_visible(True)
-        self._widget.set_x_offset(wheel_position_deg * self._deg_to_px_gain)
+        self._widget.set_x_offset(wheel_position_deg * self._gain_for(wheel_position_deg))
 
     def pump(self):
         """ Processes pending Qt events/repaints -- call repeatedly from an external polling loop

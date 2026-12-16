@@ -750,7 +750,19 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   set the correct turn to 14° (40% of 35°) while the dot gain is sized to the nominal threshold, so
   at the crossing the dot was only ~40% of the way to the screen edge. The task ignores a saved
   `asym_step` and `end_session()` clears it. Don't re-enable it without sizing the dot gain to
-  the threshold actually in use (and the user ruled out a per-direction gain).
+  the threshold actually in use. (The user ruled out a per-direction gain for that scaffold on
+  2026-12-14, then asked for one for UM002's right-turn threshold on 2026-12-16 -- see next bullet.)
+- **Per-animal overrides live in `_wheel_shaping_shared/subject_overrides.py` (since 2026-12-16;
+  only UM002).** Every other animal must get exactly the normal behaviour, per explicit
+  instruction ("make sure that this only affects UM002"): the stage scripts branch on the override
+  (`RIGHT_TURN_DEG is not None`, `CLICK_FREQ_OVERRIDE is not None`) and otherwise run the
+  unchanged path, registering no new VALs or state keys. UM002: right-side clicks at 8 kHz
+  (Stages 3 and 4; the stage refuses to start until `calibrate_sound.py` has an R / 8 kHz fit on
+  that rig, since `get_calibrated_amplitude()` would silently play full amplitude), and in Stage 3
+  every right turn (raw negative) crosses at 15°, +5° per session with >= 40% right turns over
+  >= 100 responded, up to 35°. `DotDisplay.set_deg_to_px_gains(neg, pos)` keeps the dot reaching
+  the screen edge at each direction's own threshold; `run_trial_render_loop` takes a
+  `(neg, pos)` threshold. Section 40 of the suite checks that only UM002 is affected.
 - **Stage 3 rules of 2026-12-16 (the user's `stage3_dot_jitter_for_claude_code.md`; session VAL
   `STAGE3_RULES`, change it with any Stage 3 rule change since `GIT_COMMIT` is `unknown` on the
   rig)** -- details in `parameter_progression.md` §4, §5, "Stage 3", stops, punishment:

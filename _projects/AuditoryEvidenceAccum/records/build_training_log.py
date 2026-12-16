@@ -121,6 +121,10 @@ SESSION_VAL_FIELDS = [
     ('incorrect_iti_s', 'INCORRECT_ITI_S', 'num', 'first'),
     ('stage3_rules', 'STAGE3_RULES', 'str', 'first'),            # 2026-12-16: which Stage 3 rules
     ('low_z_warning', 'STAGE3_LOW_Z_WARNING', 'str', 'last'),    # low click z at the last step
+    # per-animal overrides (subject_overrides.py; only UM002) -- blank for every other animal
+    ('click_freq_override', 'CLICK_FREQ_OVERRIDE', 'str', 'first'),
+    ('right_turn_threshold_deg', 'RIGHT_TURN_THRESHOLD_DEG', 'num', 'first'),
+    ('right_turn_threshold_next_deg', 'RIGHT_TURN_THRESHOLD_NEXT_DEG', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -145,6 +149,7 @@ STATE_KEY_COLUMNS = {
     'recent_directions': None,
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
+    'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
 }
 
 
@@ -805,6 +810,9 @@ COLUMNS = [
     ('advance_ready', 'Advance ready (Stage 3)'),
     ('low_z_warning', 'Low click z at last step (Stage 3)'),
     ('stage3_rules', 'Stage 3 rules'),
+    ('click_freq_override', 'Click freq override'),
+    ('right_turn_threshold_deg', 'Right-turn threshold (deg)'),
+    ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),

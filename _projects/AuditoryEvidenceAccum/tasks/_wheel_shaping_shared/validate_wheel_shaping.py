@@ -2719,6 +2719,107 @@ print("Section 39 result: {0}".format("PASS" if section39_pass else "FAIL -- see
 
 print()
 print("=" * 100)
+print("Section 40: per-animal overrides (subject_overrides.py) -- UM002 only")
+print("=" * 100)
+
+import subject_overrides as _so
+import click_train_v2 as _ct40
+
+# 1. Only UM002 is overridden; every other subject gets exactly the defaults.
+only_ok = (list(_so.OVERRIDES) == ['UM002']
+           and _so.click_frequencies('UM002', 4000, 10000) == (4000, 8000)
+           and _so.click_frequencies('UM001', 4000, 10000) == (4000, 10000)
+           and _so.click_frequencies('test', 4000, 10000) == (4000, 10000)
+           and _so.frequency_override_label('UM002') == 'R=8000'
+           and _so.frequency_override_label('UM001') is None
+           and _so.right_turn_threshold('UM001', None, 35.0) is None
+           and _so.right_turn_threshold('UM001', 15.0, 35.0) is None)
+print("  1. only UM002 overridden (8 kHz right clicks, right-turn threshold); UM001/test get the "
+      "defaults and no threshold: {0}".format(only_ok))
+
+# 2. The right-turn schedule: 15 -> +5 per good session (>= 100 responded, >= 40% right), capped at
+#    the normal threshold, after which the override stops applying.
+sched_ok = (_so.right_turn_threshold('UM002', None, 35.0) == 15.0
+            and _so.right_turn_threshold('UM002', 25.0, 35.0) == 25.0
+            and _so.right_turn_threshold('UM002', 35.0, 35.0) is None
+            and _so.next_right_turn_threshold(15.0, 100, 40, 35.0) == 20.0
+            and _so.next_right_turn_threshold(15.0, 100, 39, 35.0) == 15.0
+            and _so.next_right_turn_threshold(15.0, 99, 60, 35.0) == 15.0
+            and _so.next_right_turn_threshold(33.0, 200, 120, 35.0) == 35.0)
+print("  2. right-turn threshold 15deg, +5 after >= 40% right turns over >= 100 responded, capped at "
+      "35 then off: {0}".format(sched_ok))
+
+# 3. No calibration fit for an overridden frequency -> refuse; other subjects never checked.
+class _NoFit(object):
+    def get_amplitude_for_spl(self, channel, frequency_hz, target):
+        raise ValueError('no fit')
+class _Fit(object):
+    def get_amplitude_for_spl(self, channel, frequency_hz, target):
+        return 0.4
+try:
+    _so.require_sound_calibration('UM002', 70.0, calibration=_NoFit())
+    _refused = False
+except RuntimeError:
+    _refused = True
+_so.require_sound_calibration('UM002', 70.0, calibration=_Fit())
+_so.require_sound_calibration('UM001', 70.0, calibration=_NoFit())   # no override: never checked
+cal_ok = _refused
+print("  3. UM002 refuses to start without an 8 kHz fit, starts with one; UM001 never checked: "
+      "{0}".format(cal_ok))
+
+# 4. build_waveform: defaults byte-identical to passing the default frequencies; 8 kHz right channel.
+_cl40 = _ct40.draw_trial_clicks_with_cue('AOS', 'R', 0.35, train_duration_s=0.35)[0]
+_l0, _r0 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35)
+_l1, _r1 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35,
+                                left_freq_hz=_ct40.VAR_LEFT_FREQ_HZ, right_freq_hz=_ct40.VAR_RIGHT_FREQ_HZ)
+_l8, _r8 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35, right_freq_hz=8000)
+_seg = _r8[int(0.03 * 44100):]   # after the bilateral onset pulse: right clicks only
+_spec = np.abs(np.fft.rfft(_seg))
+_peak_hz = np.fft.rfftfreq(len(_seg), 1.0 / 44100)[int(np.argmax(_spec))]
+wave_ok = (np.array_equal(_l0, _l1) and np.array_equal(_r0, _r1) and abs(_peak_hz - 8000) < 150
+           and np.array_equal(_l8[int(0.03 * 44100):], _l0[int(0.03 * 44100):]))
+print("  4. build_waveform defaults unchanged; right channel at 8 kHz peaks at {0:.0f} Hz: {1}".format(
+    _peak_hz, wave_ok))
+
+# 5. Dot geometry: the dot reaches the same edge offset at -15deg (right turn) as at +35deg.
+try:
+    import dot_display as _dd40
+    import types as _types40
+    _obj = _types40.SimpleNamespace(_deg_to_px_gain=None, _neg_deg_to_px_gain=None)
+    _edge = 0.9 * 3072.0
+    _dd40.DotDisplay.set_deg_to_px_gains(_obj, -_edge / 15.0, -_edge / 35.0)
+    _off_neg = -15.0 * _dd40.DotDisplay._gain_for(_obj, -15.0)
+    _off_pos = 35.0 * _dd40.DotDisplay._gain_for(_obj, 35.0)
+    _sym = _types40.SimpleNamespace()
+    _dd40.DotDisplay.set_deg_to_px_gain(_sym, -2.0)
+    gain_ok = (abs(_off_neg - _edge) < 1e-6 and abs(_off_pos + _edge) < 1e-6
+               and _dd40.DotDisplay._gain_for(_sym, -10.0) == -2.0
+               and _dd40.DotDisplay._gain_for(_sym, 10.0) == -2.0)
+except ImportError as _e40:   # no Qt on this machine
+    print("    (dot_display not importable: {0})".format(_e40))
+    gain_ok = False
+print("  5. per-direction dot gain: edge at -15deg and at +35deg; one gain still symmetric: {0}".format(gain_ok))
+
+# 6. The stage scripts: the override only through the else-free normal path; new key mapped.
+_s3_40, _s4_40 = stage_source(3), stage_source(4)
+wiring40_ok = ('NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG' in _s3_40
+               and 'if RIGHT_TURN_DEG is not None:' in _s3_40
+               and "CLICK_FREQ_KWARGS = ({'left_freq_hz': LEFT_HZ, 'right_freq_hz': RIGHT_HZ}" in _s3_40
+               and 'if CLICK_FREQ_OVERRIDE is not None else {})' in _s3_40
+               and 'stim_duration_s=VAR_CLICK_TRAIN_S, **CLICK_FREQ_KWARGS)' in _s3_40
+               and 'stim_duration_s=VAR_STIM_DURATION_S, **CLICK_FREQ_KWARGS)' in _s4_40
+               and 'RIGHT_TURN_DEG' not in _s4_40
+               and build_training_log.STATE_KEY_COLUMNS.get('right_turn_threshold_deg') == 'right_turn_threshold_next_deg')
+print("  6. stage wiring (Stage 3 threshold + frequencies, Stage 4 frequencies only), persisted key "
+      "mapped: {0}".format(wiring40_ok))
+
+section40_pass = only_ok and sched_ok and cal_ok and wave_ok and gain_ok and wiring40_ok
+print("Section 40 result: {0}".format("PASS" if section40_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+
+print()
+print("=" * 100)
 overall_pass = (section1_pass and section2_pass and section3_pass and section4_pass and
                  section5_pass and section6_pass and section7_pass and section8_pass and
                  section9_pass and section10_pass and section11_pass and section12_pass and
@@ -2741,6 +2842,7 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section36_pass and
                  section37_pass and
                  section38_pass and
-                 section39_pass)
+                 section39_pass and
+                 section40_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)

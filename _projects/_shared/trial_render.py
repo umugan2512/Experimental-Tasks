@@ -70,6 +70,12 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
     """
     t0 = runner.log_python_t0
     now_s = lambda: host_clock.now() - t0
+    # threshold_deg: one number (symmetric, the normal case) or (neg_deg, pos_deg) for a
+    # direction-specific threshold (a per-animal override)
+    if isinstance(threshold_deg, (tuple, list)):
+        neg_threshold_deg, pos_threshold_deg = threshold_deg
+    else:
+        neg_threshold_deg = pos_threshold_deg = threshold_deg
     out = {'quiescence_met_t': None, 'dot_paint_t': None, 'freeze_t': None, 'freeze_source': None,
            'clear_t': None, 'render_max_frame_ms': 0.0, 'onset_latency_ms': None,
            'freeze_latency_ms': None, 'pre_dot_movement_deg': None, 'not_still': False}
@@ -117,7 +123,7 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
             if frozen_by is not None:
                 out['freeze_source'] = 'state'
                 out['freeze_latency_ms'] = (now_s() - runner.softcode_seen(frozen_by)) * 1e3
-            elif runner.last_marker_seen() and (pos <= -threshold_deg or pos >= threshold_deg):
+            elif runner.last_marker_seen() and (pos <= -neg_threshold_deg or pos >= pos_threshold_deg):
                 out['freeze_source'] = 'position'
             if out['freeze_source'] is not None:
                 out['freeze_t'] = now_s()

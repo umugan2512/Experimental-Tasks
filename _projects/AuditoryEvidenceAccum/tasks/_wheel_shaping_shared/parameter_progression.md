@@ -266,6 +266,20 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
   either of these — it proceeds straight to the normal ITI (§2).
 - None of these durations are staircased or persisted — they're fixed per-stage constants.
 
+## Per-animal overrides (`subject_overrides.py`)
+
+One place for deviations that apply to a single animal; every other animal gets the normal
+values, and the stage scripts take their normal code path for it.
+
+**UM002 (since 2026-12-16, per instruction).** In Stage 3 it was 94–98% correct on L-click trials
+(4 kHz) but 50–70% on R-click trials (10 kHz), with most of its response timeouts there, and only
+~37% of its choices were right turns. Its Stage 2 turns already favoured the left turn (~65%).
+
+| Change | Within-session | Across-session |
+|---|---|---|
+| Right-side clicks at **8 kHz** (was 10 kHz; one octave from the 4 kHz left clicks), Stages 3 and 4 | Fixed. `RIGHT_FREQ_HZ`, `CLICK_FREQ_OVERRIDE='R=8000'`. Needs an R / 8 kHz fit in `Calibration/calibrate_sound.py` on the rig; without one the stage refuses to start for UM002. | — |
+| A smaller threshold for **every right turn** (raw negative rotary: the turn that moves the dot right, correct on R-click trials), Stage 3 only | Fixed per session: `RIGHT_TURN_THRESHOLD_DEG` (rotary slot 2 = −that; `LEFT_THRESHOLD_DEG` raw-sign VAL follows). The dot gets a separate gain per direction, so it reaches the screen edge at −`RIGHT_TURN_THRESHOLD_DEG` and at +35° alike (the full span both ways). | Starts at **15°**; **+5°** after a session with ≥ 100 responded trials and ≥ 40% of them right turns, correct or not (`RIGHT_TURN_FRACTION`, `RIGHT_TURN_GOOD_SESSION`, `RIGHT_TURN_THRESHOLD_NEXT_DEG`), capped at the normal threshold (35°), where the override stops applying. Persisted as `right_turn_threshold_deg`. |
+
 ## Known quirks (not fixed here)
 
 These are real, confirmed behaviors of the current code — documented so they're not mistaken for

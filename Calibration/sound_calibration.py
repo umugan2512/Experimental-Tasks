@@ -52,7 +52,8 @@ MIN_POINTS_TO_FIT = 3   # same minimum liquid_calibration.py itself enforces
 # own validation and calibrate_sound.py's GUI read from here, never a separately maintained copy.
 CHANNEL_FREQUENCIES_HZ = {
     'L': [4000, 5000],
-    'R': [10000, 12000],
+    'R': [10000, 12000, 8000],   # 8000 (last, so the GUIs still default to 10 kHz): UM002's right
+                                 # clicks only (subject_overrides.py, 2026-12-16)
 }
 
 # Reference SPL targets write_report() previews an amplitude for, purely for a quick human-readable
