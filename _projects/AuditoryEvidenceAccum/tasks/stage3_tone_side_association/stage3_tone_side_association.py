@@ -576,8 +576,9 @@ last_initiation_time = session_start_time
 session_reward_count = 0
 session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVANCE
 total_attempts = 0              # every trial attempt (warmup+main), feeds abort_rate
-total_aborts = 0
-consecutive_aborts = 0
+total_aborts = 0                # wheel aborts in the cue machine (cue / jitter)
+total_premature = 0             # every premature trial: wheel aborts + pre_dot + early_turn
+consecutive_aborts = 0          # premature trials in a row (any type)
 consecutive_no_responses = 0
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
                                  # accuracy_aos and the sub-chance stop
@@ -824,7 +825,11 @@ while True:
         sma = StateMachine(my_bpod)
 
         # The choice window opens only once the PC confirms the dot is painted (same handshake as
-        # Stage 1/2); a turn before that ends the trial as MovedBeforeDot.
+        # Stage 1/2). A turn before that -- the 10deg abort or the response threshold crossed in
+        # DotOn (both armed by arm_rotary before RUN) -- ends the trial as MovedBeforeDot, a
+        # premature trial that costs the same as an abort (2026-12-16). The abort events are a
+        # backstop: the rotary is re-zeroed as the choice machine starts, so a turn already under
+        # way can travel 10deg without crossing the new zero's limit.
         sma.add_state(
             state_name='DotOn',
             state_timer=VAR_DOT_HANDSHAKE_TIMEOUT_S,
@@ -832,6 +837,8 @@ while True:
                 PC_EVENT_DOT_SHOWN: 'WheelDotPeriod',
                 rewarded_event: 'MovedBeforeDot',
                 unrewarded_event: 'MovedBeforeDot',
+                wheel_abort_event_neg: 'MovedBeforeDot',
+                wheel_abort_event_pos: 'MovedBeforeDot',
                 Bpod.Events.Tup: 'DotTimeout',
             },
             output_actions=[('SoftCode', SOFTCODE_DOT_ON)])
@@ -839,8 +846,22 @@ while True:
         sma.add_state(
             state_name='MovedBeforeDot',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
             output_actions=stop_on_end)
+
+        # Premature trials in the choice machine: SOFTCODE_PUNISH (the outcome marker the next
+        # trial's audio upload waits for, as AbortPunish), then the abort/error ITI.
+        sma.add_state(
+            state_name='PrematurePunish',
+            state_timer=PUNISH_STATE_S,
+            state_change_conditions={Bpod.Events.Tup: 'PrematureITI'},
+            output_actions=PUNISH_OUTPUTS)
+
+        sma.add_state(
+            state_name='PrematureITI',
+            state_timer=VAR_INCORRECT_ITI_S,
+            state_change_conditions={Bpod.Events.Tup: 'exit'},
+            output_actions=[])
 
         sma.add_state(
             state_name='DotTimeout',
@@ -986,8 +1007,12 @@ while True:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
         next_audio.prepare_after_outcome(
             _make_trial_audio,
-            lambda: outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
-                                    SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S),
+            # PrematurePunish (choice machine) also sends SOFTCODE_PUNISH, which outcome_reached()
+            # only checks before the choice machine starts.
+            lambda: (outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
+                                     SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S)
+                     or (choice_started.is_set()
+                         and runner.softcode_seen(SOFTCODE_PUNISH) is not None)),
             decision_done)
 
         render = run_trial_render_loop(
@@ -1047,12 +1072,14 @@ while True:
 
         if aborted:
             total_aborts += 1
+            total_premature += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
             abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
             runner.register('ABORT', abort_time_abs)
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
+            runner.register('PREMATURE_TYPE', abort_epoch)   # 'cue' or 'jitter'
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
                 click_stop_s = _register_clicks_played(
                     cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks,
@@ -1076,8 +1103,6 @@ while True:
                                    click_times_r=trial_clicks['right_times'],
                                    click_stop_s=click_stop_s)
             continue
-
-        consecutive_aborts = 0
 
         if not decision_result.get('ran', False):
             print("Bpod stopped running trials (Stop/Kill) -- ending session early after trial "
@@ -1113,6 +1138,18 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
+        # Premature trials in the choice machine: same cost as an abort (7s, same side re-offered,
+        # counted toward consecutive aborts); not choices, so not in the debiaser, the regression
+        # or accuracy, and prev_error_side is left as it was.
+        premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
+        if premature_type is not None:
+            total_premature += 1
+            consecutive_aborts += 1
+            pending_repeat = True
+            repeat_side = side
+            runner.register('PREMATURE_TYPE', premature_type)
+        else:
+            consecutive_aborts = 0
         if outcome == 'NoResponse':
             consecutive_no_responses += 1
         elif outcome in ('Reward', 'NoReward'):

@@ -206,7 +206,9 @@ def mouse_plan(state, conds):
             return None
         return f
     if state == 'DotOn' and rot and random.random() < float(os.environ.get('SOAK_P_EARLY', '0.05')):
-        _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0] if t > 0.002 else None
+        # fires on the loop's first pass: a later pass comes after the PC's PC_DotShown answer (the
+        # fake loop's sleep is ~15ms on Windows), so `t > 0.002` never fired before 2026-12-16
+        _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0]
     if state in ('WheelPeriod', 'WheelDotPeriod') and rot:
         # [left, right] by the sign of each event's threshold: conds order puts the REWARDED one
         # first in Stages 3-5, and the asymmetric threshold uses different events per side
