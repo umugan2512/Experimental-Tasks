@@ -17,7 +17,7 @@ couldn't show whether the association existed.
     with probability P_CORR, with fresh clicks. They are left out of accuracy, the click-weight
     regression, the sub-chance stop and the debiaser's error rates, but count as choice history.
   - Click tail (CLICK_TAIL_MODE): the train keeps playing after the 0.35s cue window, through the
-    delay and J1 and on through the response window until the crossing, response timeout or abort
+    dot jitter and on through the response window until the crossing, response timeout or abort
     ('crossing'), so the sound is present at the turn and at reward. At the last fade step it stops
     at dot onset ('dot_onset'), silent during the response as in Stage 4. CueComplete no longer
     stops the HiFi; the state that ends the clicks sends the STOP (one per machine).
@@ -39,8 +39,11 @@ couldn't show whether the association existed.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
   - Advance to Stage 4 after 1 qualifying session at the last step (2 in a row until 2026-12-04).
 
+Trial timing (2026-12-16, STAGE3_RULES): hold -> 0.35s cue -> dot jitter U(0.05, 0.25)s -> dot.
+There is no cue-to-go delay in Stage 3 (Stage 4 keeps its own).
+
 Every other mechanic is unchanged from Stage 4: the quiescence hold, the in-trial wheel-excursion
-abort threshold, the 100-200ms delay, the dot choice period, reward/error/no-response handling, the
+abort threshold, the dot choice period, reward/error/no-response handling, the
 -6dB click attenuation for the first VAR_CLICK_ATTENUATION_SESSIONS full sessions, calibrated HiFi
 output, camera recording and session-struct export.
 
@@ -225,8 +228,10 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # see session_trial_count below), same convention as Stage 4
 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
-VAR_DELAY_DURATION_MIN_S = 0.1       # Tag A: cue-to-go gap, 100-200ms FIXED range at this stage
-VAR_DELAY_DURATION_MAX_S = 0.2       # (staircased 0-750ms only from Stage 7 onward, not built here)
+# No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
+# only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
+STAGE3_RULES = '2026-12-16'          # registered per session; change it whenever a Stage 3 rule
+                                      # changes (GIT_COMMIT is 'unknown' on the rig)
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -237,7 +242,7 @@ VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10d
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
                                       # Stage 2's final 'iti_s'. No staircase after Stage 2.
-# An abort (wheel moved during cue, delay or J1) costs the same time as an error (spec A4):
+# An abort (wheel moved during the cue or the dot jitter) costs the same time as an error (spec A4):
 # AbortITI lasts VAR_INCORRECT_ITI_S. With a cheaper abort, breaking fixation would be the cheaper
 # exit from a trial the animal expects to get wrong -- concentrated at low |gamma| once the cue has
 # wrong-side clicks, which biases the psychometric and accumulator fits.
@@ -256,9 +261,13 @@ VAR_REWARD_UL = float(os.environ.get('RUN_SESSION_REWARD_UL', 4.0))   # target r
                                       # falls back to the hardcoded default, unchanged behavior.
 VAR_REWARD_DURATION = get_reward_duration_s(VAR_REWARD_UL)
 
-VAR_DOT_ONSET_JITTER_MIN_S = 0.1     # J1 -- unchanged from every earlier stage
-VAR_DOT_ONSET_JITTER_MAX_S = 0.2     # (now a native, abort-guarded DotOnsetDelay state at the
-                                     # end of cue_sma -- see the trial loop)
+VAR_DOT_ONSET_JITTER_MIN_S = 0.05    # dot jitter (2026-12-16): cue end -> dot, U(0.05, 0.25)s,
+VAR_DOT_ONSET_JITTER_MAX_S = 0.25    # fixed for every mouse and session, so cue, dot and movement
+                                     # responses can be told apart. A native, abort-guarded
+                                     # DotOnsetDelay state at the end of cue_sma.
+VAR_DOT_PAINT_LAG_S = 0.043          # measured median, end of the cue machine -> dot on screen;
+                                     # subtracted from DotOnsetDelay's timer so the real wait is
+                                     # the drawn jitter
 VAR_DOT_DISAPPEAR_MIN_S = staircase.DOT_DISAPPEAR_MIN_S   # J2, shared by all stages (spec A5)
 VAR_DOT_DISAPPEAR_MAX_S = staircase.DOT_DISAPPEAR_MAX_S
 
@@ -395,9 +404,9 @@ VAR_ASYM_STEP = progress['asym_step'] if stage3_scaffold.RESERVE_ASYM_ENABLED el
 VAR_P_CORR = stage3_scaffold.p_corr(VAR_FADE_STEP, VAR_ASYM_STEP)
 VAR_CLICK_TAIL_MODE = stage3_scaffold.tail_mode(VAR_FADE_STEP)
 VAR_ASYM_CORRECT_FRACTION, VAR_ASYM_WRONG_FRACTION = stage3_scaffold.asym_fractions(VAR_ASYM_STEP)
-# How long the click train runs: through the delay and J1, plus the whole response window when
-# the tail plays until the crossing.
-VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DELAY_DURATION_MAX_S + VAR_DOT_ONSET_JITTER_MAX_S
+# How long the click train runs: through the jitter, plus the whole response window when the
+# tail plays until the crossing.
+VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S
                      + (VAR_RESPONSE_TIMEOUT_S if VAR_CLICK_TAIL_MODE == 'crossing' else 0.0))
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 sides = stage3_scaffold.Stage3Sides(debiaser, VAR_P_CORR, np.random)
@@ -477,6 +486,7 @@ if VAR_ASYM_STEP is not None:
     my_bpod.register_value('ASYM_CORRECT_THRESHOLD_DEG', _correct_deg)
     my_bpod.register_value('ASYM_WRONG_THRESHOLD_DEG', _wrong_deg)
 my_bpod.register_value('HU_HISTORY_SEEDED', debiaser.seeded_trials)
+my_bpod.register_value('STAGE3_RULES', STAGE3_RULES)
 
 log_python_t0 = host_clock.now()
 runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POLL_HZ,
@@ -675,6 +685,9 @@ while True:
             (trial_clicks, stim_seed, stim_resamples), trial_wave = _make_trial_audio(side)
             cue_slot = 0
         runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
+        # Drawn here so every trial (aborted ones too) logs its jitter.
+        dot_onset_jitter_s = random.uniform(VAR_DOT_ONSET_JITTER_MIN_S, VAR_DOT_ONSET_JITTER_MAX_S)
+        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)
 
         runner.register('TRIAL_TYPE', trial_type)
         runner.register('TRIAL_SIDE', side)
@@ -714,16 +727,14 @@ while True:
         print("Trial {0} ({1}): side={2}, n_L={3}, n_R={4}".format(
             trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right']), flush=True)
 
-        delay_duration_this_trial = random.uniform(VAR_DELAY_DURATION_MIN_S,
-                                                     VAR_DELAY_DURATION_MAX_S)
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
-        # J1 is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay), so the wheel
-        # must stay within the cue-abort tolerance right up to the moment the dot appears -- the
-        # dot itself appears the instant `sma`'s first state (WheelDotPeriod) is entered, signalled
-        # by SoftCode, not by a host timer. (It used to appear at a host-timed `send_epoch + J1`,
-        # while WheelDotPeriod -- already listening for the choice -- started whenever the upload
-        # and RUN happened to finish.)
-        dot_onset_jitter_s = random.uniform(VAR_DOT_ONSET_JITTER_MIN_S, VAR_DOT_ONSET_JITTER_MAX_S)
+        # The jitter is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay): the
+        # cue-abort limit holds until the cue machine ends. The ~43ms after that, while the choice
+        # machine starts and DotOn waits for the PC to paint the dot, are guarded by DotOn's own
+        # abort/response events and the PC's stillness check (PC_NotStill). The dot appears when
+        # the PC paints it on DotOn's SoftCode, not on a host timer. DotOnsetDelay's timer is the
+        # drawn jitter minus that paint lag, so cue end -> dot on screen is the drawn jitter.
+        dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)
         disappear_delay_s = random.uniform(VAR_DOT_DISAPPEAR_MIN_S, VAR_DOT_DISAPPEAR_MAX_S)
         error_flash_delay_s = random.uniform(VAR_ERROR_FLASH_DELAY_MIN_S, VAR_ERROR_FLASH_DELAY_MAX_S)
 
@@ -744,23 +755,13 @@ while True:
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
-                Bpod.Events.Tup: 'DelayPeriod',
-            },
-            output_actions=[])
-
-        cue_sma.add_state(
-            state_name='DelayPeriod',
-            state_timer=delay_duration_this_trial,
-            state_change_conditions={
-                wheel_abort_event_neg: 'WheelAbort',
-                wheel_abort_event_pos: 'WheelAbort',
                 Bpod.Events.Tup: 'DotOnsetDelay',
             },
             output_actions=[])
 
         cue_sma.add_state(
             state_name='DotOnsetDelay',
-            state_timer=dot_onset_jitter_s,
+            state_timer=dot_onset_delay_timer_s,
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
@@ -1040,7 +1041,7 @@ while True:
             total_aborts += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
-            abort_epoch = 'delay' if was_visited(cue_visited, 'DelayPeriod') else 'cue'
+            abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
             runner.register('ABORT', abort_time_abs)
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
@@ -1078,7 +1079,6 @@ while True:
         # (see TrialRunner.run_trial_state_machine()).
         send_t = runner.last_run_t
         runner.register('SM_RUN_TIME', send_t)
-        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)
         runner.register('CUE_TO_CHOICE_GAP_MS', (send_t - cue_result['return_t']) * 1e3)
         register_trial_timing(runner, render, quiescence_duration_this_trial, n_breaks, None,
                               my_bpod.session.current_trial.states_durations, send_t,
@@ -1086,6 +1086,11 @@ while True:
 
         visited = my_bpod.session.current_trial.states_durations
         choice_events = my_bpod.session.current_trial.get_all_timestamps_by_event()
+        # Realised jitter: dot onset (WheelDotPeriod start) - DotOnsetDelay start, host clock.
+        if was_visited(visited, 'WheelDotPeriod') and was_visited(cue_visited, 'DotOnsetDelay'):
+            runner.register('DOT_ONSET_JITTER_ACTUAL_S', round(
+                (send_t + visited['WheelDotPeriod'][-1][0])
+                - (cue_send_t + cue_visited['DotOnsetDelay'][-1][0]), 4))
 
         if was_visited(visited, 'Reward'):
             outcome_state, outcome, rewarded = 'Reward', 'Reward', True
