@@ -11,7 +11,8 @@ Mouse profile (env vars, all optional):
   SOAK_P_REPEAT   P(repeat its last turn) -- a perseverating mouse
   SOAK_P_NOMOVE   P(no turn in the choice window), default 0.15
   SOAK_P_EARLY    P(turn before the dot), default 0.05
-  SOAK_P_EARLY_TURN P(the turn crosses inside Stage 3's 150ms early-turn guard), default 0.05
+  SOAK_P_EARLY_TURN P(the turn crosses inside a 150ms early-turn guard), default 0.05 -- no stage
+                    has that guard any more (Stage 3's was removed on 2026-12-16)
   SOAK_TURN_LEAD_S  every turn starts this long before the dot (a slow 100deg/s turn that begins
                     in DotOnsetDelay, crossing the response threshold 0.35s after it began);
                     Stage 3's stillness check must catch it, so none of them is rewarded

@@ -97,9 +97,10 @@ quiescence, and the wheel is zeroed the moment it does:
   `MovedBeforeDot`) and by the PC's **stillness check**: when `DotOn` asks for the dot, a wheel
   that moved > 2.0° over the last 100ms (`VAR_PRE_DOT_STILL_DEG`/`_WINDOW_S`, USB zeros removed,
   each sample step folded into ±180°) gets no dot and `PC_NotStill` → `MovedBeforeDot`
-  (`PRE_DOT_MOVEMENT_DEG`). Then the first 150ms after the dot (`VAR_EARLY_TURN_S`,
-  `WheelDotPeriod`) are an early-turn guard: a crossing there is `EarlyTurn`, the choice window is
-  `WheelResponse`. Response time = crossing − `WheelDotPeriod` start.
+  (`PRE_DOT_MOVEMENT_DEG`). The dot is the go cue: any crossing from its onset is the choice
+  (`WheelDotPeriod`, the whole 5s window). A 150ms early-turn guard (`EarlyTurn`/`WheelResponse`)
+  ran briefly on 2026-12-16 and was removed the same day (per instruction: a turn after the dot is
+  never punished). Response time = crossing − `WheelDotPeriod` start.
 
 The staircased value above, and the `n_breaks == 0` clean-hold criterion, are unchanged: in Stage
 1/2 a break during the J1 part counts as a break like any other. J1 is the jitter between the end of
@@ -151,7 +152,7 @@ re-present the same side with p = 0.80", which paid a lose-shift animal 62% with
 Random sides from the Hu debiaser from trial 1, no side blocks: within a block the last rewarded
 side predicts the next as well as the clicks (win-stay/lose-shift scored 93–98% without
 listening). Two aids fade one step per **qualifying session**: ≥ 100 responded main trials,
-**premature rate** < 30% (every premature trial — cue/jitter abort, `pre_dot`, `early_turn` — over
+**premature rate** < 30% (every premature trial — cue/jitter abort, `pre_dot` — over
 all attempts, warm-up included; `PREMATURE_RATE`; since 2026-12-16, it was the wheel-abort rate),
 click-weight criterion met (`stage3_scaffold.py`).
 
@@ -167,7 +168,7 @@ from 0.6 to 0.4; a saved step past 2 is clamped to 2.
 
 | Within-session | Across-session |
 |---|---|
-| After an error the next trial repeats the side with p = `P_CORR`, fresh clicks (`TRIAL_TYPE='correction'`); correction trials are left out of accuracy, the regression, the sub-chance stop and the debiaser. Steps 0–1 (`'crossing'`): the click train (generated for cue + longest jitter + response window + 0.1s, 5.7s) keeps playing until the state that ends the trial sends the one HiFi STOP (`Reward`, `ErrorConsumption`, `NoResponse`, `DotTimeout`, `MovedBeforeDot`, `EarlyTurn`; `CueComplete` never does). Step 2 (`'cue_end'`): the train is the 0.35s cue, no STOP in the choice machine, `CLICK_STOP_S` = min(actual stop, 0.35). `WheelAbort` always stops it. `CLICK_STOP_S`, `N_CLICKS_PLAYED`, `N_CLICKS_CUE_L/R` (0.35s window). VALs `FADE_STEP`, `P_CORR`, `CLICK_TAIL_MODE`, `ASYM_STEP`. | `stage3_progress`: +1 step per qualifying session; 2 consecutive sessions with click z < 1 step back one, **except at step 2, which never steps back** (since 2026-12-16: a printed warning and `STAGE3_LOW_Z_WARNING` instead); advance to Stage 4 after **2 consecutive** qualifying sessions at step 2 (since 2026-12-16; 1 from 2026-12-04) (`STAGE3_QUALIFYING`, `FADE_STEP_NEXT`, `STAGE3_ADVANCE_READY`). **Reserve, asymmetric threshold**: never met the criterion by the end of session 4 at step 0 → the correct turn needs 40% of the threshold and the wrong turn 130%, fading to symmetric over 4 qualifying sessions (0.40/0.55/0.70/0.85, 1.30/1.225/1.15/1.075) before step 1; once only. **Turned off since 2026-12-14** (`stage3_scaffold.RESERVE_ASYM_ENABLED = False`, per instruction): UM002's first session with it (`20261214-140928`) had the correct turn at 14° while the dot gain stays sized to the nominal 35°, so the dot stopped ~40% of the way to the screen edge. A saved `asym_step` is ignored and cleared at session end. Still never met by session 8: `STAGE3_FLAG_CHECK_SPEAKERS` (check speaker lateralisation and level at head position). |
+| After an error the next trial repeats the side with p = `P_CORR`, fresh clicks (`TRIAL_TYPE='correction'`); correction trials are left out of accuracy, the regression, the sub-chance stop and the debiaser. Steps 0–1 (`'crossing'`): the click train (generated for cue + longest jitter + response window + 0.1s, 5.7s) keeps playing until the state that ends the trial sends the one HiFi STOP (`Reward`, `ErrorConsumption`, `NoResponse`, `DotTimeout`, `MovedBeforeDot`; `CueComplete` never does). Step 2 (`'cue_end'`): the train is the 0.35s cue, no STOP in the choice machine, `CLICK_STOP_S` = min(actual stop, 0.35). `WheelAbort` always stops it. `CLICK_STOP_S`, `N_CLICKS_PLAYED`, `N_CLICKS_CUE_L/R` (0.35s window). VALs `FADE_STEP`, `P_CORR`, `CLICK_TAIL_MODE`, `ASYM_STEP`. | `stage3_progress`: +1 step per qualifying session; 2 consecutive sessions with click z < 1 step back one, **except at step 2, which never steps back** (since 2026-12-16: a printed warning and `STAGE3_LOW_Z_WARNING` instead); advance to Stage 4 after **2 consecutive** qualifying sessions at step 2 (since 2026-12-16; 1 from 2026-12-04) (`STAGE3_QUALIFYING`, `FADE_STEP_NEXT`, `STAGE3_ADVANCE_READY`). **Reserve, asymmetric threshold**: never met the criterion by the end of session 4 at step 0 → the correct turn needs 40% of the threshold and the wrong turn 130%, fading to symmetric over 4 qualifying sessions (0.40/0.55/0.70/0.85, 1.30/1.225/1.15/1.075) before step 1; once only. **Turned off since 2026-12-14** (`stage3_scaffold.RESERVE_ASYM_ENABLED = False`, per instruction): UM002's first session with it (`20261214-140928`) had the correct turn at 14° while the dot gain stays sized to the nominal 35°, so the dot stopped ~40% of the way to the screen edge. A saved `asym_step` is ignored and cleared at session end. Still never met by session 8: `STAGE3_FLAG_CHECK_SPEAKERS` (check speaker lateralisation and level at head position). |
 
 ## Click-weight criterion (Stages 3 and 4)
 
@@ -210,7 +211,7 @@ Whichever comes first ends the session (`SESSION_END_REASON` in brackets):
 |---|---|
 | Time (`cap_90min`, a label from before the cap was cut) | 45 min, shortened by an interrupted bout earlier the same hour |
 | No trial started (`no_initiation_3min`) | 3 min |
-| Aborts in a row (`consecutive_aborts`) | 20. In Stage 3 since 2026-12-16 every premature trial counts (cue/jitter abort, `pre_dot`, `early_turn`); anything else resets it. |
+| Aborts in a row (`consecutive_aborts`) | 20. In Stage 3 since 2026-12-16 every premature trial counts (cue/jitter abort, `pre_dot`); anything else resets it. |
 | Response timeouts (`consecutive_no_responses`, since 2026-11-18) | 10, with no correct or wrong choice between them. Aborts in between neither count nor reset. |
 | Sub-chance accuracy (`subchance_accuracy`) | 3 consecutive 20-trial main blocks below 50% |
 | Trials (`max_trials`) | 1000 |
@@ -248,12 +249,17 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
   made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. The same side is
   re-offered with fresh clicks (`TRIAL_TYPE='repeat'`).
 - **Premature trials in the choice machine** (Stage 3 only, since 2026-12-16): `MovedBeforeDot`
-  (0s; the wheel wasn't still at dot onset, or crossed a 10° or response threshold in `DotOn`) or
-  `EarlyTurn` (0.1s; a crossing < 150ms after the dot, freezes the dot) → `PrematurePunish` (0s,
-  SoftCode 3) → `PrematureITI` = `VAR_INCORRECT_ITI_S` (7.0s). Same cost as a wheel abort: the
-  same side re-offered (`TRIAL_TYPE='repeat'`), counted toward aborts in a row, not in the
-  debiaser, the regression or accuracy. `PREMATURE_TYPE` = `cue` / `jitter` (wheel aborts, also
-  `ABORT_EPOCH`) / `pre_dot` / `early_turn`. Until then `MovedBeforeDot` cost the 1.5s ITI and
+  (0s; the wheel wasn't still at dot onset, or crossed a 10° or response threshold in `DotOn`) →
+  `PrematurePunish` → `PrematureITI`. Same cost as a wheel abort: the same side re-offered
+  (`TRIAL_TYPE='repeat'`), counted toward aborts in a row, not in the debiaser, the regression or
+  accuracy. `PREMATURE_TYPE` = `cue` / `jitter` (wheel aborts, also `ABORT_EPOCH`) / `pre_dot`.
+- **Stage 3 aborts flash the stimulus screen white again** (since 2026-12-16, per instruction;
+  white monitor only, no LED): every turn before the dot (`WheelAbort` in the cue/jitter,
+  `MovedBeforeDot`). `AbortPunish`/`PrematurePunish` last `VAR_ABORT_FLASH_S` = 0.5s and send
+  SoftCode 4 (`SOFTCODE_ABORT_FLASH`; the render loop's `flash_white()` and the next trial's audio
+  marker), then `AbortITI`/`PrematureITI` run the remaining 6.5s, so an abort still costs 7.0s
+  (`ABORT_ITI_S` = 7.0, session VAL `ABORT_FLASH_S`). Wrong choices stay dark (`ErrorPunish` 0s,
+  SoftCode 3). A turn after the dot is never punished as premature: the dot is the go cue. Until then `MovedBeforeDot` cost the 1.5s ITI and
   wasn't repeated, and a turn that started before the dot could be rewarded (38% of UM001's
   rewards on 12-14/12-15). `DotTimeout` (the PC didn't confirm the dot) is not premature.
 - A plain timeout (`NoResponse`, no choice made at all) gets neither the punishment flash nor

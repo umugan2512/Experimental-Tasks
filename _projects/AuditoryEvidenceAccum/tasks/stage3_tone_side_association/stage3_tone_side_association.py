@@ -42,10 +42,12 @@ couldn't show whether the association existed.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
   - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step (since 2026-12-16;
     1 from 2026-12-04).
-  - Premature trials (2026-12-16): a wheel abort in the cue or jitter, a wheel not still at dot onset
-    or crossing in DotOn (pre_dot, MovedBeforeDot), or a crossing in the first 150ms after the dot
-    (early_turn, EarlyTurn) -- all cost VAR_INCORRECT_ITI_S and re-offer the same side
-    (PREMATURE_TYPE; session PREMATURE_RATE).
+  - Premature trials (2026-12-16): a wheel abort in the cue or jitter, or a wheel not still at dot
+    onset / crossing in DotOn (pre_dot, MovedBeforeDot) -- all cost VAR_INCORRECT_ITI_S, re-offer
+    the same side (PREMATURE_TYPE; session PREMATURE_RATE) and flash the stimulus screen white for
+    VAR_ABORT_FLASH_S (inside that time; no LED). The dot is the go cue: any turn after it is the
+    choice, never punished as premature (the 150ms early-turn guard of 2026-12-16 was removed the
+    same day, per instruction).
 
 Trial timing (2026-12-16, STAGE3_RULES): hold -> 0.35s cue -> dot jitter U(0.05, 0.25)s -> dot.
 There is no cue-to-go delay in Stage 3 (Stage 4 keeps its own).
@@ -229,9 +231,6 @@ VAR_QUIESCENCE_S = 0.1               # FIXED fallback only -- used unless 'quies
                                       # uninterrupted instead (see the trial loop below).
 VAR_STEADY_THRESHOLD_DEG = 4         # IBL convention, same as every other task -- hold-still deadzone
 VAR_RESPONSE_TIMEOUT_S = 5.0         # doc's own epoch table: response window <=5s
-VAR_EARLY_TURN_S = 0.150             # 2026-12-16: a response-threshold crossing in the first 150ms
-                                      # after the dot is an EarlyTurn (premature), never a choice --
-                                      # a turn that started before the dot can't earn a reward
 VAR_PRE_DOT_STILL_DEG = 2.0          # 2026-12-16: when DotOn asks for the dot, the wheel must have
 VAR_PRE_DOT_STILL_WINDOW_S = 0.1     # moved <= 2deg over the last 100ms (zeros removed), else no dot
                                       # and the trial is premature ('pre_dot', PC_NotStill)
@@ -245,8 +244,9 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-16'          # registered per session; change it whenever a Stage 3 rule
-                                      # changes (GIT_COMMIT is 'unknown' on the rig)
+STAGE3_RULES = '2026-12-16b'          # registered per session; change it whenever a Stage 3 rule
+                                      # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
+                                      # no early-turn guard, white-screen flash on aborts
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -341,8 +341,9 @@ SOFTCODE_DOT_ON = 1                  # sent by DotOn's entry: draw the dot (and 
 VAR_DOT_HANDSHAKE_TIMEOUT_S = 1.0    # DotOn -> DotTimeout if the PC hasn't confirmed the dot by then
 VAR_WAIT_QUIESCENCE_MAX_S = 3600.0   # WaitQuiescence's own timer ("as long as it takes")
 SOFTCODE_CROSSED = 2                 # sent by Reward/ErrorConsumption's entry: freeze the dot
-SOFTCODE_PUNISH = 3                  # sent by AbortPunish/ErrorPunish's entry: white screen flash,
-                                     # in lockstep with the native LED pulse
+SOFTCODE_PUNISH = 3                  # sent by ErrorPunish's entry (the error's outcome marker; a
+                                     # flash only with VAR_PUNISH_FLASH). Aborts send
+                                     # SOFTCODE_ABORT_FLASH (4) instead, see below.
 
 VAR_GO_CUE_LED_CHANNEL = 'PWM1'      # repurposed as a punishment signal only (abort / incorrect
                                       # choice) -- the dot alone is the go cue, see WheelDotPeriod.
@@ -355,10 +356,16 @@ VAR_ERROR_FLASH_DELAY_MAX_S = 1.0
 VAR_ERROR_FLASH_S = 0.5              # 0.35s until 2026-11-16 (lengthened per instruction); punishment flash duration (LED + full-white screen), on
                                       # WheelAbort and the incorrect-choice path only.
 VAR_PUNISH_FLASH = False             # Stage 3 has no punishment flash since 2026-11-19 (per
-                                      # instruction: it didn't help and hindered). Errors and
-                                      # aborts cost only the error ITI. AbortPunish/ErrorPunish
-                                      # stay as 0s states sending SOFTCODE_PUNISH: the outcome
-                                      # marker the next trial's audio upload waits for.
+                                      # instruction: it didn't help and hindered) for ERRORS:
+                                      # ErrorPunish stays a 0s state sending SOFTCODE_PUNISH. Aborts
+                                      # flash the screen white again since 2026-12-16 (below).
+# Aborts (turns before the dot: cue/jitter wheel aborts, pre_dot) flash the stimulus screen white,
+# no LED (2026-12-16, per instruction); wrong choices stay dark (VAR_PUNISH_FLASH above). Its own
+# SoftCode, so the screen flash can't fire on an error; it is also the abort's outcome marker for
+# the next trial's audio upload. The flash is inside the abort's VAR_INCORRECT_ITI_S, not added.
+SOFTCODE_ABORT_FLASH = 4
+VAR_ABORT_FLASH_S = 0.5
+ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]
 PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
 PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
@@ -476,8 +483,8 @@ my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
 lick_input.register_lick_input(my_bpod)   # LICK_INPUT=Port1 (logged names), LICK_INPUT_PHYSICAL
-my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0}'.format(
-    'PunishFlash' if VAR_PUNISH_FLASH else 'ErrorOrAbort'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
+my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0},4=AbortFlash'.format(
+    'PunishFlash' if VAR_PUNISH_FLASH else 'Error'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
 # What compute_remaining_quota() found at startup (an interrupted-and-restarted bout shortens this
 # session's quota) -- registered so a surprisingly short session is traceable to its cause.
 my_bpod.register_value('QUOTA_REDUCED_BY', session_csv_parser.LAST_QUOTA_INFO.get('used_trials', 0))
@@ -486,6 +493,7 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
@@ -590,7 +598,7 @@ session_reward_count = 0
 session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVANCE
 total_attempts = 0              # every trial attempt (warmup+main), feeds abort_rate
 total_aborts = 0                # wheel aborts in the cue machine (cue / jitter)
-total_premature = 0             # every premature trial: wheel aborts + pre_dot + early_turn
+total_premature = 0             # every premature trial: wheel aborts + pre_dot
 consecutive_aborts = 0          # premature trials in a row (any type)
 consecutive_no_responses = 0
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
@@ -751,6 +759,7 @@ while True:
             trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right']), flush=True)
 
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
+        abort_iti_after_flash_s = abort_timeout_this_trial - VAR_ABORT_FLASH_S   # flash + this = 7s
         # The jitter is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay): the
         # cue-abort limit holds until the cue machine ends. The ~43ms after that, while the choice
         # machine starts and DotOn waits for the PC to paint the dot, are guarded by DotOn's own
@@ -802,13 +811,13 @@ while True:
         # a hardware signal, instead of the render loop's own threshold comparison.
         cue_sma.add_state(
             state_name='AbortPunish',
-            state_timer=PUNISH_STATE_S,
+            state_timer=VAR_ABORT_FLASH_S,
             state_change_conditions={Bpod.Events.Tup: 'AbortITI'},
-            output_actions=PUNISH_OUTPUTS)
+            output_actions=ABORT_PUNISH_OUTPUTS)
 
         cue_sma.add_state(
             state_name='AbortITI',
-            state_timer=abort_timeout_this_trial,
+            state_timer=abort_iti_after_flash_s,
             state_change_conditions={Bpod.Events.Tup: 'exit'},
             output_actions=[])
 
@@ -864,17 +873,18 @@ while True:
             state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
             output_actions=stop_on_end)
 
-        # Premature trials in the choice machine: SOFTCODE_PUNISH (the outcome marker the next
-        # trial's audio upload waits for, as AbortPunish), then the abort/error ITI.
+        # A turn before the dot in the choice machine: the white-screen flash (its SoftCode is also
+        # the outcome marker the next trial's audio upload waits for, as AbortPunish), then the rest
+        # of the abort/error ITI.
         sma.add_state(
             state_name='PrematurePunish',
-            state_timer=PUNISH_STATE_S,
+            state_timer=VAR_ABORT_FLASH_S,
             state_change_conditions={Bpod.Events.Tup: 'PrematureITI'},
-            output_actions=PUNISH_OUTPUTS)
+            output_actions=ABORT_PUNISH_OUTPUTS)
 
         sma.add_state(
             state_name='PrematureITI',
-            state_timer=VAR_INCORRECT_ITI_S,
+            state_timer=abort_iti_after_flash_s,
             state_change_conditions={Bpod.Events.Tup: 'exit'},
             output_actions=[])
 
@@ -884,36 +894,18 @@ while True:
             state_change_conditions={Bpod.Events.Tup: 'ITI'},
             output_actions=stop_on_end)
 
-        # The response window, split (2026-12-16): WheelDotPeriod (the dot onset -- it keeps the
-        # rotary zero and the '#' marker, so DOT_ONSET_TIME and ROTARY_MARKER keep their meaning) is
-        # the 150ms early-turn guard, where either crossing is an EarlyTurn; WheelResponse is the
-        # rest of the 5s window, where the crossings are the choice.
+        # The response window: the dot is the go cue, so any crossing from its onset is the choice.
+        # (A 150ms early-turn guard, WheelDotPeriod -> WheelResponse with EarlyTurn, ran briefly on
+        # 2026-12-16 and was removed the same day, per instruction.)
         sma.add_state(
             state_name='WheelDotPeriod',
-            state_timer=VAR_EARLY_TURN_S,
-            state_change_conditions={
-                rewarded_event: 'EarlyTurn',
-                unrewarded_event: 'EarlyTurn',
-                Bpod.Events.Tup: 'WheelResponse',
-            },
-            output_actions=[(rotary_channel, reset_positions_trigger_id)])
-
-        sma.add_state(
-            state_name='WheelResponse',
-            state_timer=VAR_RESPONSE_TIMEOUT_S - VAR_EARLY_TURN_S,
+            state_timer=VAR_RESPONSE_TIMEOUT_S,
             state_change_conditions={
                 rewarded_event: 'Reward',
                 unrewarded_event: 'ErrorConsumption',
                 Bpod.Events.Tup: 'NoResponse',
             },
-            output_actions=[])
-
-        # Premature: freezes the dot (cleared on the usual J2) and stops the clicks, as a crossing.
-        sma.add_state(
-            state_name='EarlyTurn',
-            state_timer=0.1,
-            state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
-            output_actions=[('SoftCode', SOFTCODE_CROSSED)] + stop_on_end)
+            output_actions=[(rotary_channel, reset_positions_trigger_id)])
 
         sma.add_state(
             state_name='Reward',
@@ -1043,20 +1035,19 @@ while True:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
         next_audio.prepare_after_outcome(
             _make_trial_audio,
-            # PrematurePunish (choice machine) also sends SOFTCODE_PUNISH, which outcome_reached()
-            # only checks before the choice machine starts.
+            # An abort (AbortPunish in the cue machine, PrematurePunish in the choice machine) is
+            # marked by SOFTCODE_ABORT_FLASH, which outcome_reached() doesn't know about.
             lambda: (outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
                                      SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S)
-                     or (choice_started.is_set()
-                         and runner.softcode_seen(SOFTCODE_PUNISH) is not None)),
+                     or runner.softcode_seen(SOFTCODE_ABORT_FLASH) is not None),
             decision_done)
 
         render = run_trial_render_loop(
             runner, dot, camera, decision_done, RENDER_THRESHOLD_DEG, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_PUNISH if VAR_PUNISH_FLASH else None,
-            punish_flash_s=VAR_ERROR_FLASH_S,
+            punish_softcode=SOFTCODE_ABORT_FLASH,   # aborts only; errors don't flash
+            punish_flash_s=VAR_ABORT_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
             quiescence_gate=audio_uploaded,
             still_check_deg=VAR_PRE_DOT_STILL_DEG, still_check_window_s=VAR_PRE_DOT_STILL_WINDOW_S)
@@ -1171,8 +1162,6 @@ while True:
             outcome_state, outcome, rewarded = 'ErrorConsumption', 'NoReward', False
         elif was_visited(visited, 'NoResponse'):
             outcome_state, outcome, rewarded = 'NoResponse', 'NoResponse', False
-        elif was_visited(visited, 'EarlyTurn'):
-            outcome_state, outcome, rewarded = 'EarlyTurn', 'Abort', False
         elif was_visited(visited, 'MovedBeforeDot'):
             outcome_state, outcome, rewarded = 'MovedBeforeDot', 'Abort', False
         elif was_visited(visited, 'DotTimeout'):
@@ -1182,7 +1171,7 @@ while True:
         # Premature trials in the choice machine: same cost as an abort (7s, same side re-offered,
         # counted toward consecutive aborts); not choices, so not in the debiaser, the regression
         # or accuracy, and prev_error_side is left as it was.
-        premature_type = {'MovedBeforeDot': 'pre_dot', 'EarlyTurn': 'early_turn'}.get(outcome_state)
+        premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
         if premature_type is not None:
             total_premature += 1
             consecutive_aborts += 1

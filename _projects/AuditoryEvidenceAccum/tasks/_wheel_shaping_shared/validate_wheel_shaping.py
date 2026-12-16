@@ -1989,17 +1989,22 @@ abort_checks = {}
 for _st in (3, 4):
     _src = stage_source(_st)
     _abort_iti = _re25.search(r"state_name='AbortITI',\s*state_timer=(\w+)", _src)
+    # Stage 3 since 2026-12-16: a 0.5s white-screen flash (AbortPunish) inside the 7s, so AbortITI
+    # is the remainder; the abort still costs VAR_INCORRECT_ITI_S in total.
+    _iti_name = 'abort_iti_after_flash_s' if _st == 3 else 'abort_timeout_this_trial'
     abort_checks[_st] = ('VAR_ABORT_TIMEOUT' not in _src
                          and 'abort_timeout_this_trial = VAR_INCORRECT_ITI_S' in _src
-                         and _abort_iti is not None and _abort_iti.group(1) == 'abort_timeout_this_trial'
+                         and _abort_iti is not None and _abort_iti.group(1) == _iti_name
+                         and (_st != 3 or 'abort_iti_after_flash_s = abort_timeout_this_trial - '
+                                          'VAR_ABORT_FLASH_S' in _src)
                          and "runner.register('ABORT_ITI_S', abort_timeout_this_trial)" in _src)
 print("  Stages 3-4: AbortITI lasts VAR_INCORRECT_ITI_S, no VAR_ABORT_TIMEOUT_* left, ABORT_ITI_S "
       "registered: {0}".format(abort_checks))
 punish_checks = {_st: ('VAR_PUNISH_FLASH = False' in stage_source(_st)
                        and 'state_timer=PUNISH_STATE_S' in stage_source(_st)
                        and 'output_actions=PUNISH_OUTPUTS' in stage_source(_st)) for _st in (3, 4)}
-print("  Stages 3-4: no LED / screen flash on errors and aborts (0s punish states, SoftCode only): "
-      "{0}".format(punish_checks))
+print("  Stages 3-4: no LED / screen flash on errors (0s punish state, SoftCode only; Stage 4 also on "
+      "aborts, Stage 3 flashes the screen on aborts -- section 39): {0}".format(punish_checks))
 section26_pass = all(abort_checks.values()) and all(punish_checks.values())
 
 print("Section 26 result: {0}".format("PASS" if section26_pass else "FAIL -- see checks above"))
@@ -2650,7 +2655,9 @@ _clx = _ct39.draw_trial_clicks_with_cue('AOS', 'R', _cue, train_duration_s=_cros
 _wavex = _ct39.build_waveform(_clx, 44100, stim_duration_s=_cross_train)[0]
 train_ok = (_s39.tail_mode(2) == 'cue_end' and _s39.tail_mode(0) == 'crossing' and _late == 0
             and len(_wave) / 44100.0 >= _cue
-            and np.all(_wave[int((_ct39.CLICK_START_OFFSET_S + _cue) * 44100) + 1:] == 0)
+            # silent once the last possible click (starting just before 0.35s) has ended
+            and np.all(_wave[int((_ct39.CLICK_START_OFFSET_S + _cue + _ct39.VAR_CLICK_DURATION_S)
+                                 * 44100) + 2:] == 0)
             and _cross_train > _cue + _jmax + _resp and len(_wavex) / 44100.0 > _cue + _jmax + _resp
             and "VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S + VAR_RESPONSE_TIMEOUT_S + 0.1" in _src39_3)
 print("  6. cue_end: 0.35s train, {0} clicks at/after 0.35s in 200 trains, silent after; crossing train "
@@ -2670,20 +2677,42 @@ travel_ok = (_wt([], ()) == 0.0 and _wt([(0.0, 5.0)], ()) == 0.0
 print("  7. wheel_travel_deg: still 0, wrap 179 -> -179.5 = 1.5deg, zero reset dropped, 3deg > 2deg "
       "limit; PC_NotStill = SoftCode3: {0}".format(travel_ok))
 
-# Wiring: premature routes and the guard, in the source.
+# Wiring: premature routes in the source. The dot is the go cue: no early-turn guard (removed the
+# same day, per instruction) -- WheelDotPeriod is the whole response window again.
 _dot_on = _re25.search(r"state_name='DotOn',.*?state_change_conditions=\{(.*?)\}", _src39_3, _re25.S)
+_wdp = _re25.search(r"state_name='WheelDotPeriod',\s*state_timer=(\w+),\s*state_change_conditions=\{(.*?)\}",
+                    _src39_3, _re25.S)
 wiring39_ok = (_dot_on is not None and 'PC_EVENT_NOT_STILL' in _dot_on.group(1)
                and 'wheel_abort_event_neg' in _dot_on.group(1)
-               and "state_name='WheelResponse'" in _src39_3 and "state_name='EarlyTurn'" in _src39_3
-               and "state_name='PrematureITI'" in _src39_3 and stage_var(3, 'VAR_EARLY_TURN_S') == 0.15
-               and "'EarlyTurn'" in str(session_csv_parser.PROTOCOL_CONFIG['stage3_tone_side_association']['aborted_states'])
+               and "state_name='WheelResponse'" not in _src39_3 and "state_name='EarlyTurn'" not in _src39_3
+               and 'VAR_EARLY_TURN_S' not in _src39_3
+               and _wdp is not None and _wdp.group(1) == 'VAR_RESPONSE_TIMEOUT_S'
+               and "'Reward'" in _wdp.group(2) and "'ErrorConsumption'" in _wdp.group(2)
+               and "state_name='PrematureITI'" in _src39_3
                and "state_name='WheelResponse'" not in _src39_4
                and "'jitter' if was_visited(cue_visited, 'DotOnsetDelay')" in _src39_3)
-print("  wiring: DotOn -> MovedBeforeDot on PC_NotStill and 10deg aborts, 150ms guard -> EarlyTurn, "
-      "WheelResponse, PrematureITI, ABORT_EPOCH 'jitter'; Stage 4 untouched: {0}".format(wiring39_ok))
+print("  wiring: DotOn -> MovedBeforeDot on PC_NotStill and 10deg aborts, no early-turn guard "
+      "(WheelDotPeriod = the 5s choice window), PrematureITI, ABORT_EPOCH 'jitter'; Stage 4 untouched: "
+      "{0}".format(wiring39_ok))
+
+# Aborts (turns before the dot) flash the stimulus screen white -- no LED -- for 0.5s inside the 7s;
+# errors don't flash. Its own SoftCode (4), which is what the render loop flashes on.
+_ap = _re25.search(r"state_name='AbortPunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
+_pp = _re25.search(r"state_name='PrematurePunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
+_ep = _re25.search(r"state_name='ErrorPunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
+flash39_ok = (stage_var(3, 'VAR_ABORT_FLASH_S') == 0.5 and stage_var(3, 'SOFTCODE_ABORT_FLASH') == 4
+              and "ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]" in _src39_3
+              and _ap is not None and _ap.groups() == ('VAR_ABORT_FLASH_S', 'ABORT_PUNISH_OUTPUTS')
+              and _pp is not None and _pp.groups() == ('VAR_ABORT_FLASH_S', 'ABORT_PUNISH_OUTPUTS')
+              and _ep is not None and _ep.groups() == ('PUNISH_STATE_S', 'PUNISH_OUTPUTS')
+              and 'VAR_PUNISH_FLASH = False' in _src39_3
+              and 'punish_softcode=SOFTCODE_ABORT_FLASH' in _src39_3
+              and 'punish_flash_s=VAR_ABORT_FLASH_S' in _src39_3
+              and "state_timer=abort_iti_after_flash_s" in _src39_3)
+print("  aborts: 0.5s white screen (SoftCode 4, no LED) inside the 7s, errors dark: {0}".format(flash39_ok))
 
 section39_pass = (jitter_ok and nodelay_ok and gate_ok and advance_ok and nostepback_ok and recount_ok
-                  and train_ok and travel_ok and wiring39_ok)
+                  and train_ok and travel_ok and wiring39_ok and flash39_ok)
 print("Section 39 result: {0}".format("PASS" if section39_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================

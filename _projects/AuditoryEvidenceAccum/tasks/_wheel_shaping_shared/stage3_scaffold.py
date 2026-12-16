@@ -9,7 +9,7 @@ scores 98% with 30-60-trial blocks, 93% with 10-20, without listening), leaving 
 error for the clicks to learn from.
 
 Two temporary aids fade on a fixed schedule, one step per QUALIFYING session (>= 100 responded main
-trials, premature rate < 30% -- every premature trial (cue/jitter abort, pre_dot, early_turn) over
+trials, premature rate < 30% -- every premature trial (cue/jitter abort, pre_dot) over
 all attempts, warm-up included, since 2026-12-16 (was the wheel-abort rate) -- and the click-weight
 criterion met, choice_regression.py):
     step   p_corr   click tail          lose-shift payoff without listening

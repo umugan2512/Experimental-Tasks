@@ -759,8 +759,10 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   - Turns that start before the dot can't be rewarded: the PC's stillness check
     (`run_trial_render_loop(still_check_deg=...)`, `PC_NotStill` = SoftCode3,
     `TrialRunner.recent_travel_deg()`, which needs `note_zero()` because a USB zero leaves no trace
-    in the rotary stream), 10° abort events in `DotOn`, and a 150ms `WheelDotPeriod` guard
-    (`EarlyTurn`) before `WheelResponse`. All premature trials cost 7s and re-offer the side.
+    in the rotary stream) and 10° abort events in `DotOn`. A turn after the dot is the choice and
+    is never punished (the dot is the go cue; a 150ms early-turn guard was removed the same day,
+    per instruction). Every turn before the dot costs 7s, re-offers the side, and flashes the
+    stimulus screen white for 0.5s inside those 7s (no LED; SoftCode 4). Errors stay dark.
   - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
     steps back. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
     machines.

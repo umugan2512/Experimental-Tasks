@@ -91,7 +91,7 @@ PROTOCOL_CONFIG = {
         'rewarded_states': ['Reward'],
         'incorrect_states': ['ErrorConsumption'],
         'no_movement_states': ['NoResponse'],
-        'aborted_states': ['WheelAbort', 'MovedBeforeDot', 'DotTimeout', 'EarlyTurn'],   # EarlyTurn: 2026-12-16
+        'aborted_states': ['WheelAbort', 'MovedBeforeDot', 'DotTimeout', 'EarlyTurn'],   # EarlyTurn: the 150ms guard that existed briefly on 2026-12-16
         'withheld_states': [],
         'side_from': 'event',
         'left_event': 'RotaryEncoder1_3',
