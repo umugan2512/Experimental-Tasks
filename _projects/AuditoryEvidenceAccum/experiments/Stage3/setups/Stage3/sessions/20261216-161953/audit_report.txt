@@ -1,0 +1,25 @@
+AUDIT 20261216-161953
+[PASS] reward only after the dot is painted  --  445 trials ok
+[PASS] dot never frozen before its trial  --  ok
+[PASS] dot visible on every painted trial  --  ok
+[PASS] Bpod machine running >= 99% of the session, excluding handovers  --  100.0% (raw 98.5%); between-machine gaps median 45ms, max 448ms
+[PASS] WHEEL_POS has no gap > 100ms  --  0 gaps; longest 0.05s at t=1417.2s; 81 rows/s
+[PASS] WHEEL_POS rows in time order  --  0 out of order
+[PASS] no wheel samples lost (module-clock gap < 100ms, never backward)  --  longest 50.2ms, 0 backward step(s), 114170 samples
+[PASS] wheel module timestamps advance (no run of one time while moving)  --  0 sample(s) with a frozen timestamp
+[PASS] wheel module->PC clock map stable (detrended p95-p5 < 5ms)  --  0.20ms around a +20.2ppm drift, 1 stream epoch(s)
+[PASS] no CSV-wide silence > 0.5s  --  longest 0.40s after 16:35:10.494740
+[PASS] host->Bpod clock fit residual SD < 2ms (outliers <= 5%)  --  0.28ms (max 0.75ms) over 445 trials, drift -12.9ppm
+[FAIL] camera frame gap < 150ms  --  max 2360ms, 27.9fps realized
+[PASS] dot painted within 40ms of DotOn (p95)  --  p95 1.5ms (median 1.1ms, n=174)
+[PASS] dot frozen within 30ms of the outcome (p95)  --  p95 0.7ms (median 0.3ms, n=86)
+[PASS] no render-loop frame > 100ms  --  max 44.7ms (median 5.7ms, n=249)
+[FAIL] between-machine gap < 150ms  --  max 425.9ms (median 33.2ms, n=248); over budget on trial(s) 281
+[PASS] cue->choice machine gap < 150ms (Stage 3-5)  --  max 12.3ms (median 3.1ms, n=196)
+[INFO] rotary reader pauses (host side, no data loss if the check above passes)  --  max 53ms, median 8ms; > 50ms on 1 trial(s) (2)
+[PASS] dot offset painted within 50ms of its drawn J2 delay  --  measured - drawn: max 32.5ms, median 15.8ms; measured J2 rewarded 0.31-0.63s (n=115), unrewarded 0.30-0.62s (n=32)
+[INFO] longest garbage collection per trial (holds every thread)  --  max 1.0ms, median 0.3ms
+[PASS] rotary '#' marker logged on every trial that reached the response state  --  0/174 missing
+[PASS] no crash in the task (SESSION_ERROR / stderr traceback)  --  none
+[INFO] Bpod->PC SoftCode numbers  --  1=DotOnRequest,2=OutcomeFreeze,3=Error,4=AbortFlash
+[PASS] no warnings/errors logged  --  none
