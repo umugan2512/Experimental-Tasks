@@ -28,19 +28,23 @@ import time
 
 import host_clock
 import rotary_setup
-from bpod_trial_helpers import PC_EVENT_DOT_SHOWN, PC_EVENT_QUIESCENCE_MET, pop_gc_max_ms
+from bpod_trial_helpers import (PC_EVENT_DOT_SHOWN, PC_EVENT_NOT_STILL, PC_EVENT_QUIESCENCE_MET,
+                                pop_gc_max_ms)
 
 
 def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disappear_delay_s,
                           render_interval, softcode_dot_on, freeze_softcodes,
                           quiescence=None, punish_softcode=None, on_quiescence_met=None,
-                          dot_phase_event=None, punish_flash_s=0.35, quiescence_gate=None):
+                          dot_phase_event=None, punish_flash_s=0.35, quiescence_gate=None,
+                          still_check_deg=None, still_check_window_s=0.1):
     """
     Runs until `done_event` is set (the Bpod thread finished). Returns a dict of what happened and
     when (host seconds, log_python_t0-relative), for the caller to register:
       quiescence_met_t, dot_paint_t, freeze_t, freeze_source, clear_t,
       render_max_frame_ms, onset_latency_ms (SOFTCODE_DOT_ON arrival -> dot painted),
-      freeze_latency_ms (freeze SoftCode arrival -> dot frozen).
+      freeze_latency_ms (freeze SoftCode arrival -> dot frozen),
+      pre_dot_movement_deg (wheel travel over the still-check window at SOFTCODE_DOT_ON; None
+      without the check), not_still (the check failed: dot not painted, PC_NotStill injected).
 
     :param quiescence: (required_hold_s, steady_threshold_deg) when the trial's machine starts in
         WaitQuiescence (Stage 1/2 trials, Stage 3-5 cue machines); None if it doesn't. The caller
@@ -58,12 +62,17 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
     :param quiescence_gate: if given, quiescence can only be declared met once this Event is set
         (Stage 3-5: the trial's click train has finished uploading to the HiFi). Movement and
         breaks are tracked meanwhile, as usual.
+    :param still_check_deg: if given, when SOFTCODE_DOT_ON arrives the wheel's travel over the
+        last still_check_window_s (runner.recent_travel_deg(): USB zeros removed, steps folded
+        into +-180deg) is checked first; above still_check_deg the dot is NOT painted and
+        PC_NotStill is injected instead (the machine's DotOn sends it to its premature state).
+        None (default): no check, as before (Stage 3, 2026-12-16).
     """
     t0 = runner.log_python_t0
     now_s = lambda: host_clock.now() - t0
     out = {'quiescence_met_t': None, 'dot_paint_t': None, 'freeze_t': None, 'freeze_source': None,
            'clear_t': None, 'render_max_frame_ms': 0.0, 'onset_latency_ms': None,
-           'freeze_latency_ms': None}
+           'freeze_latency_ms': None, 'pre_dot_movement_deg': None, 'not_still': False}
     phase = 'quiescence' if quiescence is not None else 'await_dot'
     punished = False
     last_frame = host_clock.now()
@@ -72,6 +81,7 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
         if phase == 'quiescence' and runner.poll_quiescence(
                 allow_met=quiescence_gate is None or quiescence_gate.is_set()):
             rotary_setup.arm_for_trial(runner.rotary)
+            _note_zero(runner)
             runner.inject_softcode(PC_EVENT_QUIESCENCE_MET)
             out['quiescence_met_t'] = now_s()
             if on_quiescence_met is not None:
@@ -80,11 +90,22 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
 
         if (phase == 'await_dot' and (dot_phase_event is None or dot_phase_event.is_set())
                 and runner.softcode_seen(softcode_dot_on) is not None):
+            if still_check_deg is not None:
+                out['pre_dot_movement_deg'] = runner.recent_travel_deg(still_check_window_s)
+                if (out['pre_dot_movement_deg'] is not None
+                        and out['pre_dot_movement_deg'] > still_check_deg):
+                    runner.inject_softcode(PC_EVENT_NOT_STILL)   # no dot: DotOn -> premature state
+                    out['not_still'] = True
+                    phase = 'not_still'   # nothing more to draw; pump until the machine ends
+
+        if (phase == 'await_dot' and (dot_phase_event is None or dot_phase_event.is_set())
+                and runner.softcode_seen(softcode_dot_on) is not None):
             dot.set_position_deg(0.0)
             dot.pump()
             out['dot_paint_t'] = now_s()
             out['onset_latency_ms'] = (out['dot_paint_t'] - runner.softcode_seen(softcode_dot_on)) * 1e3
             rotary_setup.arm_for_trial(runner.rotary)
+            _note_zero(runner)
             runner.inject_softcode(PC_EVENT_DOT_SHOWN)
             phase = 'tracking'
 
@@ -119,6 +140,13 @@ def run_trial_render_loop(runner, dot, camera, done_event, threshold_deg, disapp
         last_frame = host_clock.now()
 
     return out
+
+
+def _note_zero(runner):
+    """ Tells the runner the rotary was just zeroed (for recent_travel_deg()), if it can. """
+    note = getattr(runner, 'note_zero', None)
+    if note is not None:
+        note()
 
 
 def outcome_reached(runner, choice_started, softcode_dot_on, softcode_crossed, softcode_punish,

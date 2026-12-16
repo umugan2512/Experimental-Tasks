@@ -119,6 +119,8 @@ SESSION_VAL_FIELDS = [
     ('hifi_sampling_rate_hz', 'HIFI_SAMPLING_RATE', 'num', 'first'),
     ('error_flash_s', 'ERROR_FLASH_S', 'num', 'first'),
     ('incorrect_iti_s', 'INCORRECT_ITI_S', 'num', 'first'),
+    ('stage3_rules', 'STAGE3_RULES', 'str', 'first'),            # 2026-12-16: which Stage 3 rules
+    ('low_z_warning', 'STAGE3_LOW_Z_WARNING', 'str', 'last'),    # low click z at the last step
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -196,6 +198,15 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
                                           response_threshold_fraction=1.0,
                                           quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
     return None
+
+
+def _visited(trial, state):
+    """ True if `state` actually ran in this parsed trial (unvisited states carry nan). """
+    occ = trial['states'].get(state)
+    if not occ:
+        return False
+    occ = occ[-1] if isinstance(occ[0], (list, tuple)) else occ
+    return not session_csv_parser._isnan(occ[0])
 
 
 def _minutes(seconds):
@@ -277,8 +288,8 @@ def summarize_session(path, parsed=None):
                 aborts_quiescence += 1
             elif epoch == 'cue':
                 aborts_cue += 1
-            elif epoch == 'delay':
-                aborts_delay += 1
+            elif epoch in ('delay', 'jitter'):   # Stage 3 since 2026-12-16 has no delay: its
+                aborts_delay += 1                 # 'jitter' aborts share the column
             elif epoch == 'response':
                 aborts_response += 1
         if side == 'L':
@@ -294,7 +305,18 @@ def summarize_session(path, parsed=None):
 
     accuracy_aos = (main_trial_correct_count / float(main_trial_total)
                     if main_trial_total else None)
-    abort_rate = (wheel_abort_count / float(len(trials))) if trials else None
+    # Trials = ATTEMPTS. A Stage 3 attempt runs two Bpod machines (cue, then choice) unless it
+    # aborts in the cue machine, and each machine is its own parsed trial, so counting parsed trials
+    # over-counted trials and diluted the abort rate (UM001 20261215-133436: 601 machines, 28%
+    # aborts; 385 attempts, 44%). Fixed 2026-12-16 for Stage 3 only (spec stage3_dot_jitter bug 6):
+    # attempts = machines that ran CuePeriod. Every premature trial (cue/jitter WheelAbort, choice
+    # MovedBeforeDot/EarlyTurn, and DotTimeout) is an 'aborted' outcome. combine_group() sums
+    # trial_count, so a merged row's rate uses attempts too. Stage 4 unchanged.
+    if protocol_name == 'stage3_tone_side_association':
+        attempt_count = sum(1 for t in trials if _visited(t, 'CuePeriod'))
+    else:
+        attempt_count = len(trials)
+    abort_rate = (wheel_abort_count / float(attempt_count)) if attempt_count else None
 
     # Session length on the Bpod clock: first trial's start -> last trial's end (TRIAL-BPOD-TIME).
     # It used to be max - min over every trial's EVENT times, but those are TRIAL-relative, so it
@@ -383,7 +405,7 @@ def summarize_session(path, parsed=None):
         'date': date,
         'time_of_day': time_of_day,
         'protocol': protocol_name,
-        'trial_count': len(trials),
+        'trial_count': attempt_count,
         'session_duration_s': session_duration_s,
         'session_duration_min': _minutes(session_duration_s),
         'reward_count': reward_count,
@@ -781,6 +803,8 @@ COLUMNS = [
     ('win_stay_weight', 'Win-stay weight'),
     ('click_criterion_met', 'Click criterion met'),
     ('advance_ready', 'Advance ready (Stage 3)'),
+    ('low_z_warning', 'Low click z at last step (Stage 3)'),
+    ('stage3_rules', 'Stage 3 rules'),
     ('stage4_done', 'Done (Stage 4)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),

@@ -2267,8 +2267,9 @@ def _wsls35(side, prev):
     return prev[0] if prev[1] else ('L' if prev[0] == 'R' else 'R')
 
 
-# A click-following agent climbs 0 -> 2 and becomes advance-ready after one qualifying session at
-# the last step (the schedule is 0.8/0.4/0.2 since 2026-12-04).
+# A click-following agent climbs 0 -> 2 and becomes advance-ready after two consecutive qualifying
+# sessions at the last step (the schedule is 0.8/0.4/0.2 since 2026-12-04; 2 at the last step since
+# 2026-12-16, it was 1).
 _p = dict(_s3.DEFAULT_PROGRESS)
 _steps, _adv_at = [_p['fade_step']], None
 for _sess in range(12):
@@ -2276,7 +2277,7 @@ for _sess in range(12):
     _steps.append(_p['fade_step'])
     if _adv and _adv_at is None:
         _adv_at = _sess + 1
-climb_ok = _steps[:4] == [0, 1, 2, 2] and _adv_at == 3
+climb_ok = _steps[:5] == [0, 1, 2, 2, 2] and _adv_at == 4
 print("  85% click-follower: fade steps by session {0}, advance-ready after session {1}: {2}".format(
     _steps[:5], _adv_at, climb_ok))
 excl_ok = _rows == _nmain
@@ -2301,14 +2302,20 @@ print("  win-stay/lose-shift: rewarded {0:.1%} at step 0 (expect ~64%), {1:.1%} 
           _wsls_rates[0], _wsls_rates[2], sum(_wsls_met), len(_wsls_met), wsls_ok))
 
 # Step back after 2 consecutive sessions with z < 1; a None z (too few trials) changes nothing.
-_q = dict(_s3.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+# Since 2026-12-16 the last step (2) never steps back -- a warning instead -- so step 1 -> 0 is
+# tested here (it was 2 -> 1).
+_q = dict(_s3.DEFAULT_PROGRESS, fade_step=1, criterion_ever_met=True)
 _q, _, _, _ = _s3.end_session(_q, False, 0.5, False)
 _mid = _q['fade_step']
 _q, _, _, _ = _s3.end_session(_q, False, None, False)
 _q, _, _, _ = _s3.end_session(_q, False, 0.2, False)
-stepback_ok = _mid == 2 and _q['fade_step'] == 1 and _q['low_z_streak'] == 0
-print("  two sessions with z < 1 step back one step (2 -> 1), a no-fit session doesn't break the "
-      "streak: {0}".format(stepback_ok))
+_q2 = dict(_s3.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+_q2, _, _, _ = _s3.end_session(_q2, False, 0.5, False)
+_q2, _ev2, _, _ = _s3.end_session(_q2, False, 0.2, False)
+stepback_ok = (_mid == 1 and _q['fade_step'] == 0 and _q['low_z_streak'] == 0
+               and _q2['fade_step'] == 2 and any(e.startswith('WARNING') for e in _ev2))
+print("  two sessions with z < 1 step back one step (1 -> 0), a no-fit session doesn't break the "
+      "streak; at the last step a warning, no step back: {0}".format(stepback_ok))
 
 # Reserve scaffold: on after 4 sessions at step 0 without the criterion, fades out over 4 qualifying
 # sessions before step 1, triggers once; the flag comes at session 8. The scaffold is turned off
@@ -2345,11 +2352,13 @@ _s3.RESERVE_ASYM_ENABLED = False
 print("  reserve asymmetric threshold: on after 4 sessions at step 0 ({0}), fades (asym, fade) {1} then "
       "step 1 ({2}); speaker-check flag only at session 8 ({3})".format(on_ok, _asym_trace, fade_ok, flag_ok))
 frac_ok = (_s3.asym_fractions(0) == (0.40, 1.30) and _s3.asym_fractions(None) == (1.0, 1.0)
-           and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'dot_onset'
-           and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 1
+           and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'cue_end'
+           and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 2
            # a step saved under the old 6-step schedule is clamped to the last step
-           and _s3.tail_mode(5) == 'dot_onset' and _s3.p_corr(5) == 0.2
-           and _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2])
+           and _s3.tail_mode(5) == 'cue_end' and _s3.p_corr(5) == 0.2
+           and not _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2]
+           and _s3.end_session(_s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0,
+                                               True)[0], True, 4.0, True)[2])
 _src3 = stage_source(3)
 _cue_complete = _re25.search(r"state_name='CueComplete',.*?output_actions=(\[[^\]]*\])", _src3, _re25.S)
 wiring_ok = (_cue_complete is not None and _cue_complete.group(1) == '[]'
@@ -2568,6 +2577,119 @@ print("Section 38 result: {0}".format("PASS" if section38_pass else "FAIL -- see
 
 print()
 print("=" * 100)
+print("Section 39: Stage 3 rules of 2026-12-16 -- no delay, dot jitter, cue_end, premature trials, gate")
+print("=" * 100)
+
+import random as _rnd39
+import stage3_scaffold as _s39
+import click_train_v2 as _ct39
+_src39_3, _src39_4 = stage_source(3), stage_source(4)
+
+# 1. Jitter draws uniform on 0.05-0.25s (the task's own random.uniform over its constants).
+_jmin, _jmax = stage_var(3, 'VAR_DOT_ONSET_JITTER_MIN_S'), stage_var(3, 'VAR_DOT_ONSET_JITTER_MAX_S')
+_r39 = _rnd39.Random(39)
+_draws = np.array([_r39.uniform(_jmin, _jmax) for _ in range(20000)])
+_hist, _ = np.histogram(_draws, bins=10, range=(0.05, 0.25))
+jitter_ok = (_jmin == 0.05 and _jmax == 0.25 and _draws.min() >= 0.05 and _draws.max() <= 0.25
+             and _hist.min() > 0.9 * _hist.mean() and _hist.max() < 1.1 * _hist.mean()
+             and stage_var(3, 'VAR_DOT_PAINT_LAG_S') == 0.043
+             and 'max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)' in _src39_3)
+print("  1. jitter U({0}, {1})s, flat over 10 bins (min/max bin {2}/{3} of {4:.0f}), timer = jitter - "
+      "0.043s paint lag: {5}".format(_jmin, _jmax, _hist.min(), _hist.max(), _hist.mean(), jitter_ok))
+
+# 2. No delay in Stage 3; Stage 4 keeps it.
+nodelay_ok = ("state_name='DelayPeriod'" not in _src39_3 and 'VAR_DELAY_DURATION_' not in _src39_3
+              and "state_name='DelayPeriod'" in _src39_4 and 'VAR_DELAY_DURATION_MIN_S' in _src39_4)
+print("  2. Stage 3 has no DelayPeriod / VAR_DELAY_DURATION_*, Stage 4 still has both: {0}".format(nodelay_ok))
+
+# 3. The gate fails on each condition alone; 2 consecutive qualifying sessions at the last step.
+gate_ok = (_s39.session_qualifies(100, 0.29, True)
+           and not _s39.session_qualifies(99, 0.29, True)
+           and not _s39.session_qualifies(100, 0.30, True)
+           and not _s39.session_qualifies(100, 0.29, False))
+_g = dict(_s39.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+_g, _, _adv1, _ = _s39.end_session(_g, True, 4.0, True)
+_g, _, _adv2, _ = _s39.end_session(_g, False, 4.0, False)   # a non-qualifying session resets
+_g, _, _adv3, _ = _s39.end_session(_g, True, 4.0, True)
+_g, _, _adv4, _ = _s39.end_session(_g, True, 4.0, True)
+advance_ok = (not _adv1 and not _adv2 and not _adv3 and _adv4
+              and 'premature_rate' in _src39_3 and 'session_qualifies(session_trial_count, premature_rate' in _src39_3)
+print("  3. gate fails on n < 100, premature rate >= 0.30, or no click criterion, each alone ({0}); "
+      "advance needs 2 consecutive qualifying sessions at the last step ({1})".format(gate_ok, advance_ok))
+
+# 4. The last step never steps back, however long z stays low; a warning instead.
+_w = dict(_s39.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+_warns = 0
+for _ in range(6):
+    _w, _ev39, _, _ = _s39.end_session(_w, False, 0.1, False)
+    _warns += sum(1 for e in _ev39 if e.startswith('WARNING'))
+nostepback_ok = _w['fade_step'] == 2 and _warns == 3 and "'STAGE3_LOW_Z_WARNING'" in _src39_3
+print("  4. 6 sessions with z < 1 at the last step: still step {0}, {1} warnings: {2}".format(
+    _w['fade_step'], _warns, nostepback_ok))
+
+# 5. Training log counts attempts (bug 6): UM001 20261215-133436 -> 385 trials, abort rate 0.44.
+_um001 = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'experiments', 'Stage3',
+                      'setups', 'Stage3', 'sessions', '20261215-133436', '20261215-133436.csv')
+_row39 = build_training_log.summarize_session(_um001) if os.path.exists(_um001) else None
+recount_ok = (_row39 is not None and _row39['trial_count'] == 385
+              and abs(_row39['abort_rate'] - 0.44) < 0.005)
+print("  5. UM001 20261215-133436 recomputed: {0} trials, abort rate {1} (expect 385, 0.44): {2}".format(
+    _row39 and _row39['trial_count'], _row39 and round(_row39['abort_rate'], 3), recount_ok))
+
+# 6. 'cue_end': a 0.35s train, no click at/after 0.35s; 'crossing': the train outlasts the longest
+#    jitter + the response window.
+_cue = stage_var(3, 'VAR_STIM_DURATION_S') or staircase.CUE_DURATION_S
+_resp = stage_var(3, 'VAR_RESPONSE_TIMEOUT_S')
+_cross_train = _cue + _jmax + _resp + 0.1
+_late, _short = 0, 0
+for _i in range(200):
+    _cl = _ct39.draw_trial_clicks_with_cue('AOS', 'L' if _i % 2 else 'R', _cue, train_duration_s=_cue)[0]
+    _late += sum(1 for t in list(_cl['left_times']) + list(_cl['right_times']) if t >= _cue)
+_wave = _ct39.build_waveform(_cl, 44100, stim_duration_s=_cue)[0]
+_clx = _ct39.draw_trial_clicks_with_cue('AOS', 'R', _cue, train_duration_s=_cross_train)[0]
+_wavex = _ct39.build_waveform(_clx, 44100, stim_duration_s=_cross_train)[0]
+train_ok = (_s39.tail_mode(2) == 'cue_end' and _s39.tail_mode(0) == 'crossing' and _late == 0
+            and len(_wave) / 44100.0 >= _cue
+            and np.all(_wave[int((_ct39.CLICK_START_OFFSET_S + _cue) * 44100) + 1:] == 0)
+            and _cross_train > _cue + _jmax + _resp and len(_wavex) / 44100.0 > _cue + _jmax + _resp
+            and "VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S + VAR_RESPONSE_TIMEOUT_S + 0.1" in _src39_3)
+print("  6. cue_end: 0.35s train, {0} clicks at/after 0.35s in 200 trains, silent after; crossing train "
+      "{1:.2f}s > jitter max + response window: {2}".format(_late, _cross_train, train_ok))
+
+# 7. wheel_travel_deg: still -> 0; a +-180 wrap is a small step; a zero reset is not movement; a 3deg
+#    movement is over the 2deg limit. (A movement size only: no position is unwrapped.)
+_wt = _bth.wheel_travel_deg
+travel_ok = (_wt([], ()) == 0.0 and _wt([(0.0, 5.0)], ()) == 0.0
+             and abs(_wt([(0.0, 179.0), (0.01, -179.5)], ()) - 1.5) < 1e-9
+             and _wt([(0.0, 8.0), (0.02, 0.3)], (0.01,)) == 0.0
+             and abs(_wt([(0.0, 8.0), (0.02, 0.3), (0.04, 1.3)], (0.01,)) - 1.0) < 1e-9
+             and _wt([(0.0, 0.0), (0.03, 1.5), (0.06, 3.0)], ()) == 3.0
+             and _wt([(0.0, 0.0), (0.03, 1.5), (0.06, 3.0)], ()) > stage_var(3, 'VAR_PRE_DOT_STILL_DEG')
+             and stage_var(3, 'VAR_PRE_DOT_STILL_WINDOW_S') == 0.1
+             and 'PC_NotStill' in _bth.PC_EVENT_CODES and _bth.PC_EVENT_CODES['PC_NotStill'] == 3)
+print("  7. wheel_travel_deg: still 0, wrap 179 -> -179.5 = 1.5deg, zero reset dropped, 3deg > 2deg "
+      "limit; PC_NotStill = SoftCode3: {0}".format(travel_ok))
+
+# Wiring: premature routes and the guard, in the source.
+_dot_on = _re25.search(r"state_name='DotOn',.*?state_change_conditions=\{(.*?)\}", _src39_3, _re25.S)
+wiring39_ok = (_dot_on is not None and 'PC_EVENT_NOT_STILL' in _dot_on.group(1)
+               and 'wheel_abort_event_neg' in _dot_on.group(1)
+               and "state_name='WheelResponse'" in _src39_3 and "state_name='EarlyTurn'" in _src39_3
+               and "state_name='PrematureITI'" in _src39_3 and stage_var(3, 'VAR_EARLY_TURN_S') == 0.15
+               and "'EarlyTurn'" in str(session_csv_parser.PROTOCOL_CONFIG['stage3_tone_side_association']['aborted_states'])
+               and "state_name='WheelResponse'" not in _src39_4
+               and "'jitter' if was_visited(cue_visited, 'DotOnsetDelay')" in _src39_3)
+print("  wiring: DotOn -> MovedBeforeDot on PC_NotStill and 10deg aborts, 150ms guard -> EarlyTurn, "
+      "WheelResponse, PrematureITI, ABORT_EPOCH 'jitter'; Stage 4 untouched: {0}".format(wiring39_ok))
+
+section39_pass = (jitter_ok and nodelay_ok and gate_ok and advance_ok and nostepback_ok and recount_ok
+                  and train_ok and travel_ok and wiring39_ok)
+print("Section 39 result: {0}".format("PASS" if section39_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+
+print()
+print("=" * 100)
 overall_pass = (section1_pass and section2_pass and section3_pass and section4_pass and
                  section5_pass and section6_pass and section7_pass and section8_pass and
                  section9_pass and section10_pass and section11_pass and section12_pass and
@@ -2589,6 +2711,7 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section35_pass and
                  section36_pass and
                  section37_pass and
-                 section38_pass)
+                 section38_pass and
+                 section39_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)
