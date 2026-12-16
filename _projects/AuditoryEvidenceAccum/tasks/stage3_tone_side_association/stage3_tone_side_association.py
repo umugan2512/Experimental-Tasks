@@ -94,7 +94,8 @@ import session_struct_export
 import session_csv_parser
 import click_train_v2 as click_train
 from wheel_shaping_plots import WheelShapingPlots
-from bpod_trial_helpers import TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN
+from bpod_trial_helpers import (TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN,
+                                PC_EVENT_NOT_STILL)
 from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
 import host_clock
 import rotary_setup
@@ -225,6 +226,9 @@ VAR_RESPONSE_TIMEOUT_S = 5.0         # doc's own epoch table: response window <=
 VAR_EARLY_TURN_S = 0.150             # 2026-12-16: a response-threshold crossing in the first 150ms
                                       # after the dot is an EarlyTurn (premature), never a choice --
                                       # a turn that started before the dot can't earn a reward
+VAR_PRE_DOT_STILL_DEG = 2.0          # 2026-12-16: when DotOn asks for the dot, the wheel must have
+VAR_PRE_DOT_STILL_WINDOW_S = 0.1     # moved <= 2deg over the last 100ms (zeros removed), else no dot
+                                      # and the trial is premature ('pre_dot', PC_NotStill)
 
 VAR_THRESHOLD_FINAL_DEG = 35         # matches this project's established final-task convention
 VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per explicit
@@ -828,7 +832,8 @@ while True:
         sma = StateMachine(my_bpod)
 
         # The choice window opens only once the PC confirms the dot is painted (same handshake as
-        # Stage 1/2). A turn before that -- the 10deg abort or the response threshold crossed in
+        # Stage 1/2). The PC first checks the wheel was still over the last 100ms (PC_NotStill if
+        # not: the main fix for turns that start before the dot). A turn before that -- the 10deg abort or the response threshold crossed in
         # DotOn (both armed by arm_rotary before RUN) -- ends the trial as MovedBeforeDot, a
         # premature trial that costs the same as an abort (2026-12-16). The abort events are a
         # backstop: the rotary is re-zeroed as the choice machine starts, so a turn already under
@@ -838,6 +843,7 @@ while True:
             state_timer=VAR_DOT_HANDSHAKE_TIMEOUT_S,
             state_change_conditions={
                 PC_EVENT_DOT_SHOWN: 'WheelDotPeriod',
+                PC_EVENT_NOT_STILL: 'MovedBeforeDot',   # the PC's stillness check failed
                 rewarded_event: 'MovedBeforeDot',
                 unrewarded_event: 'MovedBeforeDot',
                 wheel_abort_event_neg: 'MovedBeforeDot',
@@ -1046,7 +1052,8 @@ while True:
             punish_softcode=SOFTCODE_PUNISH if VAR_PUNISH_FLASH else None,
             punish_flash_s=VAR_ERROR_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
-            quiescence_gate=audio_uploaded)
+            quiescence_gate=audio_uploaded,
+            still_check_deg=VAR_PRE_DOT_STILL_DEG, still_check_window_s=VAR_PRE_DOT_STILL_WINDOW_S)
         n_breaks = runner.quiescence_breaks
         last_initiation_time = host_clock.now()
         if quiescence_unlocked:
@@ -1144,6 +1151,8 @@ while True:
 
         visited = my_bpod.session.current_trial.states_durations
         choice_events = my_bpod.session.current_trial.get_all_timestamps_by_event()
+        if render['pre_dot_movement_deg'] is not None:   # the stillness check ran (DotOn reached)
+            runner.register('PRE_DOT_MOVEMENT_DEG', round(render['pre_dot_movement_deg'], 2))
         # Realised jitter: dot onset (WheelDotPeriod start) - DotOnsetDelay start, host clock.
         if was_visited(visited, 'WheelDotPeriod') and was_visited(cue_visited, 'DotOnsetDelay'):
             runner.register('DOT_ONSET_JITTER_ACTUAL_S', round(

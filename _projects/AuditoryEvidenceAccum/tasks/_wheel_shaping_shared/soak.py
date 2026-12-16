@@ -12,6 +12,9 @@ Mouse profile (env vars, all optional):
   SOAK_P_NOMOVE   P(no turn in the choice window), default 0.15
   SOAK_P_EARLY    P(turn before the dot), default 0.05
   SOAK_P_EARLY_TURN P(the turn crosses inside Stage 3's 150ms early-turn guard), default 0.05
+  SOAK_TURN_LEAD_S  every turn starts this long before the dot (a slow 100deg/s turn that begins
+                    in DotOnsetDelay, crossing the response threshold 0.35s after it began);
+                    Stage 3's stillness check must catch it, so none of them is rewarded
   SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-4 abort), default 0.03
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
@@ -140,7 +143,7 @@ class Bpod(object):
                 elif ch == 'SoftCode':
                     row('SOFTCODE', '', '', str(val), ''); self.softcode_handler_function(val)
             nxt = None
-            plan = mouse_plan(name, conds)
+            plan = mouse_plan(name, conds, timer)
             while nxt is None:
                 self.loop_handler()
                 line = self.stdin.readline() if self.stdin is not None else None
@@ -181,9 +184,13 @@ PC_NAMES = {}   # filled once bpod_trial_helpers is importable (code -> renamed 
 def _turn(sign, deg, dur):
     """mouse turns the wheel by deg over dur seconds (changes the streamed position)."""
     def go():
+        # incremental (from wherever the wheel is), so a zero mid-turn behaves as on the real
+        # encoder: later samples continue from the new origin
         n = 20
+        done = 0
         for k in range(1, n + 1):
-            SER.pos_ticks = int(sign * deg * TICKS_PER_DEG * k / n); time.sleep(dur / n)
+            step = int(sign * deg * TICKS_PER_DEG * k / n) - done
+            SER.pos_ticks += step; done += step; time.sleep(dur / n)
     threading.Thread(target=go, daemon=True).start()
 
 def _ev_sign(ev):
@@ -193,7 +200,7 @@ def _ev_sign(ev):
     except (IndexError, ValueError):
         return 1
 
-def mouse_plan(state, conds):
+def mouse_plan(state, conds, timer=None):
     """Returns f(t_in_state) -> event name or None, and moves the wheel accordingly."""
     rot = [e for e in conds if str(e).startswith('RotaryEncoder')]
     if state == 'WaitQuiescence':
@@ -232,7 +239,7 @@ def mouse_plan(state, conds):
                 ev = (lr[0] if random.random() < float(_pl) else lr[1]) if _pl else random.choice(lr)
             return -1 if ev == lr[0] else 1
 
-        if state == 'WheelResponse':
+        if state == 'WheelResponse' or (TURN.get('lead') and TURN.get('pending')):
             if not TURN.get('pending'):
                 return lambda t: None
         else:
@@ -244,7 +251,8 @@ def mouse_plan(state, conds):
                 delay = random.uniform(0.0, 0.08)    # crosses (delay + 0.05) inside the 150ms guard
             else:
                 delay = random.uniform(0.2, 0.8)
-            TURN.update(pending=True, start=time.time() + delay, sign=None, started=False)
+            TURN.update(pending=True, start=time.time() + delay, sign=None, started=False,
+                        deg=12, dur=0.05, cross=0.05)
         if TURN['sign'] is None and not guard:   # chosen where the Reward transition is visible
             TURN['sign'] = choose_sign()
 
@@ -253,11 +261,24 @@ def mouse_plan(state, conds):
             if now >= TURN['start'] and not TURN['started']:
                 if TURN['sign'] is None:
                     TURN['sign'] = choose_sign()
-                TURN['started'] = True; LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], 12, 0.05)
-            if TURN['started'] and now >= TURN['start'] + 0.05:
+                TURN['started'] = True; LAST_SIDE[0] = TURN['sign']
+                _turn(TURN['sign'], TURN['deg'], TURN['dur'])
+            if TURN['started'] and now >= TURN['start'] + TURN['cross']:
                 TURN['pending'] = False
                 return lr[0] if TURN['sign'] < 0 else lr[1]
             return None
+        return f
+    if state == 'DotOnsetDelay' and os.environ.get('SOAK_TURN_LEAD_S'):
+        # the dot comes ~FAKE_DOT_LAG_S after DotOnsetDelay ends (choice-machine start + paint)
+        lead = float(os.environ['SOAK_TURN_LEAD_S'])
+        TURN.clear()
+        TURN.update(pending=True, start=time.time() + max(0.0, (timer or 0.0) + FAKE_DOT_LAG_S - lead),
+                    sign=None, started=False, deg=40, dur=0.4, cross=0.35, lead=True)
+        def f(t):
+            if time.time() >= TURN['start'] and not TURN['started']:
+                TURN['sign'] = random.choice((-1, 1)); TURN['started'] = True
+                LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], TURN['deg'], TURN['dur'])
+            return None   # movement only: the fake's abort events aren't position-driven
         return f
     if state in ('CuePeriod', 'DelayPeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
         return lambda t: rot[-1] if t > 0.05 else None
@@ -322,6 +343,7 @@ else:
     print('SOAK: using the REAL dot display (rig stimulus screen)', flush=True)
 import camera_recorder
 LAST_SIDE = [None]
+FAKE_DOT_LAG_S = 0.023   # measured on this fake: DotOnsetDelay end -> dot painted
 TURN = {}   # the planned turn, carried from WheelDotPeriod (guard) into WheelResponse
 class FakeCam(object):
     max_read_ms = 0.0; max_write_ms = 0.0; backend = 'FAKE'
