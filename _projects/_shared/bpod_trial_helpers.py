@@ -81,9 +81,31 @@ GC_FULL_THRESHOLD_HOLD = 10 ** 9  # generation-2 threshold during a session: aut
 PC_EVENT_CODES = {
     'PC_QuiescenceMet': 1,   # the wheel was still for the hold window
     'PC_DotShown': 2,        # the dot has been painted on screen
+    'PC_NotStill': 3,        # the wheel moved just before dot onset, so the dot was NOT painted
+                             # (run_trial_render_loop(still_check_deg=...); Stage 3, 2026-12-16)
 }
 PC_EVENT_QUIESCENCE_MET = 'PC_QuiescenceMet'
 PC_EVENT_DOT_SHOWN = 'PC_DotShown'
+PC_EVENT_NOT_STILL = 'PC_NotStill'
+
+ZERO_TIMES_KEEP_S = 10.0   # how long TrialRunner remembers when it zeroed the rotary over USB
+
+
+def wheel_travel_deg(points, zero_ts=()):
+    """ How far the wheel moved across `points` [(host_t, pos_deg), ...] (time order; the first
+    may be the last sample before the window, since the firmware only sends on change): the
+    peak-to-peak of the summed sample-to-sample steps. Each step is folded into +-180deg, so a
+    crossing of the firmware's +-180 wrap reads as the small step it is; a step whose interval
+    contains a rotary zero (a time in `zero_ts`) is dropped, since the zero moved the origin, not
+    the wheel. Only a movement size -- no wheel position is unwrapped or reported. No samples
+    (a still wheel) -> 0.0. """
+    cum = lo = hi = 0.0
+    for (t0, p0), (t1, p1) in zip(points, points[1:]):
+        if any(t0 < z <= t1 for z in zero_ts):
+            continue
+        cum += (p1 - p0 + 180.0) % 360.0 - 180.0
+        lo, hi = min(lo, cum), max(hi, cum)
+    return hi - lo
 PC_SOFTCODE = PC_EVENT_CODES[PC_EVENT_QUIESCENCE_MET]   # kept for older callers
 PC_SOFTCODE_EVENT = PC_EVENT_QUIESCENCE_MET
 
@@ -434,6 +456,8 @@ class TrialRunner(object):
         bpod.stdin = self._stdin
         self._quiescence = None
         self.inject_log = []             # (code, host_t) injected this trial
+        self.zero_host_ts = []           # host times of USB rotary zeros (note_zero()), last
+                                         # ZERO_TIMES_KEEP_S only -- for recent_travel_deg()
 
     def start(self):
         """ Stream mode: starts the session-long rotary USB stream (see module docstring). No-op
@@ -817,6 +841,7 @@ class TrialRunner(object):
                 self._uploaded_sma = None
                 if arm_rotary:
                     rotary_setup.arm_for_trial(self.rotary)
+                    self.note_zero()
                 self.flush_wheel_log()   # keeps WHEEL_POS gap-free across the between-machine gap
                 self._hw_run_t = None
                 self.last_send_t = self.last_run_t = self._now()   # fallback anchor
@@ -915,6 +940,27 @@ class TrialRunner(object):
     @property
     def quiescence_met_t(self):
         return self._quiescence['met_t'] if self._quiescence else None
+
+    def note_zero(self, host_t=None):
+        """ Records that the rotary was just zeroed over USB (arm_for_trial()): the stream marks
+        nothing for it, so recent_travel_deg() needs the time to tell the jump from movement. """
+        t = self._now() if host_t is None else host_t
+        self.zero_host_ts = [z for z in self.zero_host_ts if z >= t - ZERO_TIMES_KEEP_S] + [t]
+
+    def recent_travel_deg(self, window_s, now=None):
+        """ Wheel travel (wheel_travel_deg()) over [now - window_s, now], on streamed samples
+        placed at their module-clock times like _is_moving(); USB zeros recorded by note_zero()
+        are removed. Never blocks (a short lock on the stream buffer). None without a stream. """
+        if self.stream is None:
+            return None
+        now = self._now() if now is None else now
+        offset = self.stream.module_to_host(0.0)
+        samples = self.stream.samples_since_host(now - window_s - 5.0)
+        points = [((m + offset) if offset is not None else h, p) for m, h, p in samples]
+        window_start = now - window_s
+        before = [(t, p) for t, p in points if t < window_start]
+        inside = [(t, p) for t, p in points if window_start <= t <= now]
+        return wheel_travel_deg(before[-1:] + inside, list(self.zero_host_ts))
 
     def _is_moving(self, now, required_hold, steady_threshold_deg):
         """ Peak-to-peak wheel range over [now - required_hold, now] > threshold, on streamed
