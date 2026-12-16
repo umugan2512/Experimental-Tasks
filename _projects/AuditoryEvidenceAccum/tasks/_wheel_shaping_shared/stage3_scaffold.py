@@ -9,7 +9,9 @@ scores 98% with 30-60-trial blocks, 93% with 10-20, without listening), leaving 
 error for the clicks to learn from.
 
 Two temporary aids fade on a fixed schedule, one step per QUALIFYING session (>= 100 responded main
-trials, abort rate < 30%, click-weight criterion met -- choice_regression.py):
+trials, premature rate < 30% -- every premature trial (cue/jitter abort, pre_dot, early_turn) over
+all attempts, warm-up included, since 2026-12-16 (was the wheel-abort rate) -- and the click-weight
+criterion met, choice_regression.py):
     step   p_corr   click tail          lose-shift payoff without listening
      0      0.8     until crossing      ~64%
      1      0.4     until crossing      ~58%
@@ -22,8 +24,9 @@ through step 4 and 2 qualifying sessions at step 5 to advance. A saved step 1 no
 - Click tail: the train keeps playing after the 0.35s cue window, through delay and J1 and on
   through the response window until the crossing / response timeout / abort, so the sound is
   present at the moment of the turn and at reward.
-Two consecutive sessions with click-weight z < 1 step back one step. Advance to Stage 4 after 1
-qualifying session at the last step (step 2).
+Two consecutive sessions with click-weight z < 1 step back one step -- except at the last step,
+which never steps back (2026-12-16): a WARNING instead. Advance to Stage 4 after 2 consecutive
+qualifying sessions at the last step (step 2; 1 from 2026-12-04 to 2026-12-16).
 
 Reserve scaffold, an asymmetric threshold: if the criterion has never been met by the end of the
 4th session at step 0, the correct side needs 40% of the nominal turn and the wrong side 130%. It
@@ -41,10 +44,11 @@ FADE_TAIL = ('crossing', 'crossing', 'cue_end')   # 'cue_end' was 'dot_onset' un
 FADE_LAST_STEP = len(FADE_P_CORR) - 1
 
 QUALIFY_MIN_MAIN_TRIALS = 100
-QUALIFY_MAX_ABORT_RATE = 0.30
+QUALIFY_MAX_PREMATURE_RATE = 0.30   # premature trials / all attempts (2026-12-16)
+QUALIFY_MAX_ABORT_RATE = QUALIFY_MAX_PREMATURE_RATE   # old name, kept for older callers
 LOW_Z = 1.0
 LOW_Z_SESSIONS_TO_STEP_BACK = 2
-ADVANCE_SESSIONS_AT_LAST_STEP = 1
+ADVANCE_SESSIONS_AT_LAST_STEP = 2   # consecutive (step5_qualifying resets on a non-qualifying one)
 
 # The reserve asymmetric threshold is off (2026-12-14, per instruction): see the module docstring.
 RESERVE_ASYM_ENABLED = False
@@ -108,8 +112,8 @@ class Stage3Sides(object):
         return self.debiaser.next_side(self.rng), False
 
 
-def session_qualifies(n_main_responded, abort_rate, criterion_met):
-    return (n_main_responded >= QUALIFY_MIN_MAIN_TRIALS and abort_rate < QUALIFY_MAX_ABORT_RATE
+def session_qualifies(n_main_responded, premature_rate, criterion_met):
+    return (n_main_responded >= QUALIFY_MIN_MAIN_TRIALS and premature_rate < QUALIFY_MAX_PREMATURE_RATE
             and bool(criterion_met))
 
 
@@ -147,7 +151,12 @@ def end_session(progress, qualifies, z_click, criterion_met):
     elif p['fade_step'] == FADE_LAST_STEP:
         p['step5_qualifying'] = 0
 
-    if p['low_z_streak'] >= LOW_Z_SESSIONS_TO_STEP_BACK:
+    if p['low_z_streak'] >= LOW_Z_SESSIONS_TO_STEP_BACK and p['fade_step'] == FADE_LAST_STEP:
+        # never moved back from the last step (2026-12-16): warn instead
+        events.append('WARNING: {0} sessions with click z < {1:g} at the last step -- not stepped '
+                      'back'.format(LOW_Z_SESSIONS_TO_STEP_BACK, LOW_Z))
+        p['low_z_streak'] = 0
+    elif p['low_z_streak'] >= LOW_Z_SESSIONS_TO_STEP_BACK:
         if p['fade_step'] > 0:
             p['fade_step'] -= 1
             events.append('fade step back -> {0} ({1} sessions with click z < {2:g})'.format(

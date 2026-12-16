@@ -24,10 +24,11 @@ couldn't show whether the association existed.
     'crossing' mode the choice-machine state that ends the trial sends the STOP (one per machine),
     in 'cue_end' mode nothing does (the train has already ended). WheelAbort always does.
     CLICK_STOP_S / N_CLICKS_PLAYED log when it stopped and how many clicks played.
-  - Fade schedule, one step per qualifying session (>= 100 responded main trials, abort rate < 30%,
-    click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'cue_end' (since
+  - Fade schedule, one step per qualifying session (>= 100 responded main trials, premature rate
+    < 30% (since 2026-12-16; was the abort rate), click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'cue_end' (since
     2026-12-04, 'cue_end' since 2026-12-16; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
-    Two consecutive sessions with click-weight z < 1 step back one step. Persisted as
+    Two consecutive sessions with click-weight z < 1 step back one step, but never from the last
+    step (a STAGE3_LOW_Z_WARNING instead, 2026-12-16). Persisted as
     'stage3_progress'.
   - Click-weight criterion (choice_regression.py), registered each session as CLICK_WEIGHT,
     CLICK_WEIGHT_Z, PREV_CHOICE_WEIGHT, WIN_STAY_WEIGHT, CLICK_CRITERION_MET.
@@ -39,7 +40,12 @@ couldn't show whether the association existed.
     40% correct-turn threshold the dot stopped well short of the screen edge (UM002). A saved
     asym_step is ignored. Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
   - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
-  - Advance to Stage 4 after 1 qualifying session at the last step (2 in a row until 2026-12-04).
+  - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step (since 2026-12-16;
+    1 from 2026-12-04).
+  - Premature trials (2026-12-16): a wheel abort in the cue or jitter, a wheel not still at dot onset
+    or crossing in DotOn (pre_dot, MovedBeforeDot), or a crossing in the first 150ms after the dot
+    (early_turn, EarlyTurn) -- all cost VAR_INCORRECT_ITI_S and re-offer the same side
+    (PREMATURE_TYPE; session PREMATURE_RATE).
 
 Trial timing (2026-12-16, STAGE3_RULES): hold -> 0.35s cue -> dot jitter U(0.05, 0.25)s -> dot.
 There is no cue-to-go delay in Stage 3 (Stage 4 keeps its own).
@@ -1305,7 +1311,9 @@ print("Session ending: {0}".format(session_end_reason or 'Stop/Kill/crash (see l
 
 accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
                 if main_trial_correct else 0.0)
-abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0
+abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
+premature_rate = (total_premature / float(total_attempts)) if total_attempts else 0.0
+runner.register('PREMATURE_RATE', round(premature_rate, 4))
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
 click_fit = choice_regression.fit_choice_regression(choice_trials)
@@ -1317,7 +1325,7 @@ if click_fit:
     runner.register('WIN_STAY_WEIGHT', round(click_fit['b_win'], 4))
     runner.register('CLICK_WEIGHT_N', click_fit['n'])
 runner.register('CLICK_CRITERION_MET', click_criterion_met)
-this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, abort_rate,
+this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, premature_rate,
                                                            click_criterion_met)
 runner.register('STAGE3_QUALIFYING', this_session_gates_met)
 new_progress, progress_events, advance_ready, check_speakers = stage3_scaffold.end_session(
@@ -1327,6 +1335,8 @@ runner.register('FADE_STEP_NEXT', new_progress['fade_step'])
 runner.register('STAGE3_ADVANCE_READY', advance_ready)
 if check_speakers:
     runner.register('STAGE3_FLAG_CHECK_SPEAKERS', True)
+if any(e.startswith('WARNING') for e in progress_events):   # low click z at the last step
+    runner.register('STAGE3_LOW_Z_WARNING', True)
 
 if _click_attenuation_remaining > 0 and session_trial_count >= VAR_TRIAL_COUNT_ADVANCE:
     state.set('click_attenuation_sessions_remaining', _click_attenuation_remaining - 1)
@@ -1339,9 +1349,10 @@ if quiescence_unlocked:
 state.set('hu_debias_history', debiaser.history())
 state.save()
 
-print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, abort_rate={3:.1%}, "
-      "qualifying={4}".format(session_trial_count, correction_trial_count, accuracy_aos, abort_rate,
-                              this_session_gates_met), flush=True)
+print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, premature rate={3:.1%} "
+      "(wheel aborts {4:.1%}), qualifying={5}".format(session_trial_count, correction_trial_count,
+                                                     accuracy_aos, premature_rate, abort_rate,
+                                                     this_session_gates_met), flush=True)
 if click_fit:
     print("Click weight {0:.2f} (z {1:.1f}), previous-choice weight {2:.2f}, win-stay weight {3:.2f} "
           "over {4} trials -- click criterion {5}".format(
@@ -1356,7 +1367,7 @@ print("Next session: fade step {0} (correction trials p={1:.1f}, click tail unti
     stage3_scaffold.tail_mode(new_progress['fade_step']).replace('_', ' '),
     '' if new_progress['asym_step'] is None else ', asymmetric threshold step {0}'.format(
         new_progress['asym_step'])), flush=True)
-print("ADVANCE-READY ({0} qualifying session(s) at the last step): {1}".format(
+print("ADVANCE-READY ({0} consecutive qualifying session(s) at the last step): {1}".format(
     stage3_scaffold.ADVANCE_SESSIONS_AT_LAST_STEP, "yes" if advance_ready else "no"), flush=True)
 if check_speakers:
     print("FLAG: click criterion never met in {0} Stage 3 sessions -- check speaker lateralisation "

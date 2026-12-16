@@ -755,7 +755,7 @@ class WheelShapingPlots(object):
         # what this session needs to qualify (main trials = after the warm-up, no correction trials)
         if self._stage == 3:
             need_n, n_ok = '>= 100', self._main_responded >= stage3_scaffold.QUALIFY_MIN_MAIN_TRIALS
-            abort_limit = stage3_scaffold.QUALIFY_MAX_ABORT_RATE
+            abort_limit = stage3_scaffold.QUALIFY_MAX_PREMATURE_RATE
         else:
             need_n, n_ok = '>= 100', self._main_responded >= 100
             abort_limit = staircase.STAGE4_ABORT_RATE_GATE
@@ -775,7 +775,10 @@ class WheelShapingPlots(object):
             checks += [resp_ok, q_ok]
         rows.append(('SESSION QUALIFIES: {0}'.format('YES' if all(checks) else 'not yet'), 'head'))
         check('responded main trials', self._main_responded, need_n, n_ok)
-        check('abort rate', pct(abort_rate), '< {0:.0%}'.format(abort_limit), abort_rate < abort_limit)
+        # Stage 3 (2026-12-16): the 'abort' outcomes are every premature trial (wheel aborts,
+        # MovedBeforeDot, EarlyTurn) over all attempts -- the premature rate, never "abort rate"
+        check('premature rate' if self._stage == 3 else 'abort rate', pct(abort_rate),
+              '< {0:.0%}'.format(abort_limit), abort_rate < abort_limit)
         if self._stage == 4:
             check('accuracy (main)', pct(acc), '> {0:.0%}'.format(acc_gate), checks[2])
         check('click-weight z', '-' if fit is None else '{0:.1f}'.format(fit['z_click']),
@@ -795,7 +798,7 @@ class WheelShapingPlots(object):
                 str(st.get('tail_mode', '?')).replace('_', ' ')), 'head'))
             rows.append((('  next session: step {0} if qualifies'.format(step + 1)
                           if step < stage3_scaffold.FADE_LAST_STEP else
-                          '  last step: advance after {0} qualifying'.format(
+                          '  last step: advance after {0} qualifying in a row'.format(
                               stage3_scaffold.ADVANCE_SESSIONS_AT_LAST_STEP)), 'info'))
             check('accuracy (main)', pct(acc), 'info only', None)
         else:
@@ -808,7 +811,7 @@ class WheelShapingPlots(object):
             rows.append(('DONE after 1 qualifying session', 'head'))
         # the task ends the session on either of these (it used to be its own panel)
         rows.append(('ENGAGEMENT (else session ends)', 'head'))
-        check('consecutive aborts', self._consecutive_aborts,
+        check('premature in a row' if self._stage == 3 else 'consecutive aborts', self._consecutive_aborts,
               '< {0}'.format(_ENGAGEMENT_ABORT_LIMIT_DISPLAY),
               self._consecutive_aborts < _ENGAGEMENT_ABORT_LIMIT_DISPLAY)
         check('no-responses in a row', self._consecutive_no_responses,

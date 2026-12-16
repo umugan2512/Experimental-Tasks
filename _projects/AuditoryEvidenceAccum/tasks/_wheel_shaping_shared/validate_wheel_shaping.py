@@ -2267,8 +2267,9 @@ def _wsls35(side, prev):
     return prev[0] if prev[1] else ('L' if prev[0] == 'R' else 'R')
 
 
-# A click-following agent climbs 0 -> 2 and becomes advance-ready after one qualifying session at
-# the last step (the schedule is 0.8/0.4/0.2 since 2026-12-04).
+# A click-following agent climbs 0 -> 2 and becomes advance-ready after two consecutive qualifying
+# sessions at the last step (the schedule is 0.8/0.4/0.2 since 2026-12-04; 2 at the last step since
+# 2026-12-16, it was 1).
 _p = dict(_s3.DEFAULT_PROGRESS)
 _steps, _adv_at = [_p['fade_step']], None
 for _sess in range(12):
@@ -2276,7 +2277,7 @@ for _sess in range(12):
     _steps.append(_p['fade_step'])
     if _adv and _adv_at is None:
         _adv_at = _sess + 1
-climb_ok = _steps[:4] == [0, 1, 2, 2] and _adv_at == 3
+climb_ok = _steps[:5] == [0, 1, 2, 2, 2] and _adv_at == 4
 print("  85% click-follower: fade steps by session {0}, advance-ready after session {1}: {2}".format(
     _steps[:5], _adv_at, climb_ok))
 excl_ok = _rows == _nmain
@@ -2301,14 +2302,20 @@ print("  win-stay/lose-shift: rewarded {0:.1%} at step 0 (expect ~64%), {1:.1%} 
           _wsls_rates[0], _wsls_rates[2], sum(_wsls_met), len(_wsls_met), wsls_ok))
 
 # Step back after 2 consecutive sessions with z < 1; a None z (too few trials) changes nothing.
-_q = dict(_s3.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+# Since 2026-12-16 the last step (2) never steps back -- a warning instead -- so step 1 -> 0 is
+# tested here (it was 2 -> 1).
+_q = dict(_s3.DEFAULT_PROGRESS, fade_step=1, criterion_ever_met=True)
 _q, _, _, _ = _s3.end_session(_q, False, 0.5, False)
 _mid = _q['fade_step']
 _q, _, _, _ = _s3.end_session(_q, False, None, False)
 _q, _, _, _ = _s3.end_session(_q, False, 0.2, False)
-stepback_ok = _mid == 2 and _q['fade_step'] == 1 and _q['low_z_streak'] == 0
-print("  two sessions with z < 1 step back one step (2 -> 1), a no-fit session doesn't break the "
-      "streak: {0}".format(stepback_ok))
+_q2 = dict(_s3.DEFAULT_PROGRESS, fade_step=2, criterion_ever_met=True)
+_q2, _, _, _ = _s3.end_session(_q2, False, 0.5, False)
+_q2, _ev2, _, _ = _s3.end_session(_q2, False, 0.2, False)
+stepback_ok = (_mid == 1 and _q['fade_step'] == 0 and _q['low_z_streak'] == 0
+               and _q2['fade_step'] == 2 and any(e.startswith('WARNING') for e in _ev2))
+print("  two sessions with z < 1 step back one step (1 -> 0), a no-fit session doesn't break the "
+      "streak; at the last step a warning, no step back: {0}".format(stepback_ok))
 
 # Reserve scaffold: on after 4 sessions at step 0 without the criterion, fades out over 4 qualifying
 # sessions before step 1, triggers once; the flag comes at session 8. The scaffold is turned off
@@ -2346,10 +2353,12 @@ print("  reserve asymmetric threshold: on after 4 sessions at step 0 ({0}), fade
       "step 1 ({2}); speaker-check flag only at session 8 ({3})".format(on_ok, _asym_trace, fade_ok, flag_ok))
 frac_ok = (_s3.asym_fractions(0) == (0.40, 1.30) and _s3.asym_fractions(None) == (1.0, 1.0)
            and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'cue_end'
-           and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 1
+           and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 2
            # a step saved under the old 6-step schedule is clamped to the last step
            and _s3.tail_mode(5) == 'cue_end' and _s3.p_corr(5) == 0.2
-           and _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2])
+           and not _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2]
+           and _s3.end_session(_s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0,
+                                               True)[0], True, 4.0, True)[2])
 _src3 = stage_source(3)
 _cue_complete = _re25.search(r"state_name='CueComplete',.*?output_actions=(\[[^\]]*\])", _src3, _re25.S)
 wiring_ok = (_cue_complete is not None and _cue_complete.group(1) == '[]'

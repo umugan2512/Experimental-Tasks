@@ -751,6 +751,23 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   at the crossing the dot was only ~40% of the way to the screen edge. The task ignores a saved
   `asym_step` and `end_session()` clears it. Don't re-enable it without sizing the dot gain to
   the threshold actually in use (and the user ruled out a per-direction gain).
+- **Stage 3 rules of 2026-12-16 (the user's `stage3_dot_jitter_for_claude_code.md`; session VAL
+  `STAGE3_RULES`, change it with any Stage 3 rule change since `GIT_COMMIT` is `unknown` on the
+  rig)** -- details in `parameter_progression.md` §4, §5, "Stage 3", stops, punishment:
+  - No `DelayPeriod`; the dot jitter U(0.05, 0.25)s minus a 0.043s paint lag is the only cue→dot
+    wait. At the last fade step the train is the 0.35s cue only (`'cue_end'`).
+  - Turns that start before the dot can't be rewarded: the PC's stillness check
+    (`run_trial_render_loop(still_check_deg=...)`, `PC_NotStill` = SoftCode3,
+    `TrialRunner.recent_travel_deg()`, which needs `note_zero()` because a USB zero leaves no trace
+    in the rotary stream), 10° abort events in `DotOn`, and a 150ms `WheelDotPeriod` guard
+    (`EarlyTurn`) before `WheelResponse`. All premature trials cost 7s and re-offer the side.
+  - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
+    steps back. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
+    machines.
+  - Wheel turns are always shown as ±180° (per instruction): the stillness check only folds each
+    sample step into ±180° and reports a movement size; nothing is unwrapped for display.
+  - Not on hardware yet: photodiode jitter, clicks ending at 0.35s, the stillness check with a
+    hand-turned wheel, the 7s `PrematureITI`.
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,
