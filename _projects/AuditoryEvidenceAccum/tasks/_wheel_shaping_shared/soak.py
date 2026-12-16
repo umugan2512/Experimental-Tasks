@@ -95,7 +95,8 @@ class StateMachine(object):
                             list(output_actions)))
 
 HW0 = time.time()
-STATS = {'outcomes': {}}
+STATS = {'outcomes': {}, 'machines': []}   # machines: one dict per run_state_machine call
+HIFI_CHANNEL = 'Serial2'   # hs.build_stop_trigger below
 
 class Bpod(object):
     Events = Events; OutputChannels = OutputChannels
@@ -125,13 +126,15 @@ class Bpod(object):
         start_hw = time.time() - HW0
         t0 = time.time(); T = lambda: time.time() - t0
         names = [s[0] for s in sma.states]; by = {s[0]: s for s in sma.states}
-        visits = {}; events = {}
+        visits = {}; events = {}; hifi_stops = []
         cur = names[0]
         while cur != 'exit':
             name, timer, conds, outs = by[cur]
             s_start = T(); visits[name] = [s_start, None]
             for ch, val in outs:
-                if str(ch).startswith('Serial'):      # rotary relay: Z, '#', 101
+                if str(ch) == HIFI_CHANNEL:           # HiFi relay (STOP): counted per machine
+                    hifi_stops.append(name)
+                elif str(ch).startswith('Serial'):    # rotary relay: Z, '#', 101
                     SER.pos_ticks = 0; SER.emit(b'E', bytes([1]), bytes([101]))
                 elif ch == 'SoftCode':
                     row('SOFTCODE', '', '', str(val), ''); self.softcode_handler_function(val)
@@ -166,6 +169,9 @@ class Bpod(object):
                 row('STATE', 'nan', 'nan', n, 'nan')
         last = [n for n in names if n in visits][-2:] if len(visits) > 1 else list(visits)
         STATS['outcomes'][tuple(last)] = STATS['outcomes'].get(tuple(last), 0) + 1
+        STATS['machines'].append({'first': names[0], 'visited': [n for n in names if n in visits],
+                                  'hifi_stops': hifi_stops,
+                                  'durations': {n: visits[n][1] - visits[n][0] for n in visits}})
         self.session.current_trial = FakeTrial(states, events, start_hw)
         return True
 BPOD = [None]
@@ -394,5 +400,7 @@ fails = audit_session.print_report(SESS)
 print('struct exported:', os.path.exists(os.path.join(SESS, 'SOAK_struct.json')))
 evs = set(r[5] for r in ROWS if r[0] == 'EVENT' and len(r) > 5)
 print('PC event names in CSV:', sorted(e for e in evs if e.startswith('PC_') or e.startswith('SoftCode')))
+with open(os.path.join(SESS, 'soak_machines.json'), 'w') as _f:   # per-machine states/HiFi STOPs
+    json.dump(STATS['machines'], _f)
 print('SOAK_FOLDER', SESS)
 if FAKE_STATE: print('SAVED recent_directions:', ''.join(FAKE_STATE[-1].d.get('recent_directions') or []))

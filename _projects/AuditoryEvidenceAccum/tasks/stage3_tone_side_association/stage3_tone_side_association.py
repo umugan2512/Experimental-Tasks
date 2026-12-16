@@ -18,13 +18,15 @@ couldn't show whether the association existed.
     regression, the sub-chance stop and the debiaser's error rates, but count as choice history.
   - Click tail (CLICK_TAIL_MODE): the train keeps playing after the 0.35s cue window, through the
     dot jitter and on through the response window until the crossing, response timeout or abort
-    ('crossing'), so the sound is present at the turn and at reward. At the last fade step it stops
-    at dot onset ('dot_onset'), silent during the response as in Stage 4. CueComplete no longer
-    stops the HiFi; the state that ends the clicks sends the STOP (one per machine).
+    ('crossing'), so the sound is present at the turn and at reward. At the last fade step the
+    train is only the 0.35s cue ('cue_end', since 2026-12-16; it played until the dot as
+    'dot_onset'): silent through the jitter and the response. CueComplete never stops the HiFi; in
+    'crossing' mode the choice-machine state that ends the trial sends the STOP (one per machine),
+    in 'cue_end' mode nothing does (the train has already ended). WheelAbort always does.
     CLICK_STOP_S / N_CLICKS_PLAYED log when it stopped and how many clicks played.
   - Fade schedule, one step per qualifying session (>= 100 responded main trials, abort rate < 30%,
-    click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'dot_onset' (since
-    2026-12-04; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
+    click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'cue_end' (since
+    2026-12-04, 'cue_end' since 2026-12-16; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
     Two consecutive sessions with click-weight z < 1 step back one step. Persisted as
     'stage3_progress'.
   - Click-weight criterion (choice_regression.py), registered each session as CLICK_WEIGHT,
@@ -404,10 +406,12 @@ VAR_ASYM_STEP = progress['asym_step'] if stage3_scaffold.RESERVE_ASYM_ENABLED el
 VAR_P_CORR = stage3_scaffold.p_corr(VAR_FADE_STEP, VAR_ASYM_STEP)
 VAR_CLICK_TAIL_MODE = stage3_scaffold.tail_mode(VAR_FADE_STEP)
 VAR_ASYM_CORRECT_FRACTION, VAR_ASYM_WRONG_FRACTION = stage3_scaffold.asym_fractions(VAR_ASYM_STEP)
-# How long the click train runs: through the jitter, plus the whole response window when the
-# tail plays until the crossing.
-VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S
-                     + (VAR_RESPONSE_TIMEOUT_S if VAR_CLICK_TAIL_MODE == 'crossing' else 0.0))
+# How long the click train runs: 'crossing' -- through the longest jitter and the whole response
+# window (+0.1s margin), stopped by the state that ends the trial; 'cue_end' -- the 0.35s cue only.
+VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S + VAR_RESPONSE_TIMEOUT_S + 0.1
+                     if VAR_CLICK_TAIL_MODE == 'crossing' else VAR_STIM_DURATION_S)
+# 'cue_end': no click can play after the cue, so CLICK_STOP_S is capped there.
+CLICK_STOP_CAP_S = VAR_STIM_DURATION_S if VAR_CLICK_TAIL_MODE == 'cue_end' else None
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 sides = stage3_scaffold.Stage3Sides(debiaser, VAR_P_CORR, np.random)
 
@@ -536,10 +540,15 @@ bench_plots = WheelShapingPlots(
 # --- trial loop -----------------------------------------------------------------------------------
 
 
-def _register_clicks_played(stop_t, audio_start_t, trial_clicks):
+def _register_clicks_played(stop_t, audio_start_t, trial_clicks, cap_s=None):
     """ CLICK_STOP_S: the HiFi STOP's state start minus the click train's time zero (the audio
-    start + CLICK_START_OFFSET_S), both host times; N_CLICKS_PLAYED: clicks before it. """
-    click_stop_s = stop_t - (audio_start_t + click_train.CLICK_START_OFFSET_S)
+    start + CLICK_START_OFFSET_S), both host times; N_CLICKS_PLAYED: clicks before it. cap_s: the
+    train's own end ('cue_end' mode), so CLICK_STOP_S = min(actual stop, cap_s); stop_t None = no
+    STOP before the train ended by itself. """
+    click_stop_s = (float('inf') if stop_t is None
+                    else stop_t - (audio_start_t + click_train.CLICK_START_OFFSET_S))
+    if cap_s is not None:
+        click_stop_s = min(click_stop_s, cap_s)
     runner.register('CLICK_STOP_S', round(click_stop_s, 4))
     runner.register('N_CLICKS_PLAYED', int(sum(1 for t in list(trial_clicks['left_times'])
                                                + list(trial_clicks['right_times']) if t < click_stop_s)))
@@ -805,11 +814,10 @@ while True:
         # hardware again rather than assuming it still holds.
         rewarded_event = REWARDED_EVENT[side]
         unrewarded_event = UNREWARDED_EVENT[side]
-        # Which state stops the click train: dot onset at the last fade step, otherwise whichever
-        # state ends the response (crossing, timeout, or an early turn / missing dot).
+        # 'crossing': every state that ends the trial sends the HiFi STOP (exactly one per trial);
+        # 'cue_end': none -- the 0.35s train has already ended.
         stop_clicks = [(hifi_channel, hifi_stop_msg_id)]
-        stop_at_dot = VAR_CLICK_TAIL_MODE == 'dot_onset'
-        stop_on_end = [] if stop_at_dot else stop_clicks
+        stop_on_end = stop_clicks if VAR_CLICK_TAIL_MODE == 'crossing' else []
 
         # Built now (everything it needs is already known) so it can be uploaded and run the moment
         # cue_sma ends, from the same thread -- see _run_cue_then_choice() below.
@@ -826,7 +834,7 @@ while True:
                 unrewarded_event: 'MovedBeforeDot',
                 Bpod.Events.Tup: 'DotTimeout',
             },
-            output_actions=[('SoftCode', SOFTCODE_DOT_ON)] + (stop_clicks if stop_at_dot else []))
+            output_actions=[('SoftCode', SOFTCODE_DOT_ON)])
 
         sma.add_state(
             state_name='MovedBeforeDot',
@@ -1047,7 +1055,8 @@ while True:
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
                 click_stop_s = _register_clicks_played(
-                    cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks)
+                    cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks,
+                    cap_s=CLICK_STOP_CAP_S)
             pending_repeat = True
             repeat_side = side
             # 'INCLUDED' means: did this trial produce a genuine L/R response (Reward or
@@ -1139,10 +1148,12 @@ while True:
             prev_error_side = None
 
         # When the click train stopped, and how many clicks the animal heard.
-        _stop_state = 'DotOn' if VAR_CLICK_TAIL_MODE == 'dot_onset' else outcome_state
-        if 't' in cue_audio and _stop_state in visited and was_visited(visited, _stop_state):
-            click_stop_s = _register_clicks_played(send_t + visited[_stop_state][-1][0], cue_audio['t'],
-                                                   trial_clicks)
+        if 't' in cue_audio and VAR_CLICK_TAIL_MODE == 'cue_end':   # ended with the cue
+            click_stop_s = _register_clicks_played(None, cue_audio['t'], trial_clicks,
+                                                   cap_s=CLICK_STOP_CAP_S)
+        elif 't' in cue_audio and outcome_state in visited and was_visited(visited, outcome_state):
+            click_stop_s = _register_clicks_played(send_t + visited[outcome_state][-1][0],
+                                                   cue_audio['t'], trial_clicks)
 
         consumption_state_name = {'Reward': 'Consumption',
                                    'ErrorConsumption': 'ErrorConsumption'}.get(outcome_state)

@@ -2345,10 +2345,10 @@ _s3.RESERVE_ASYM_ENABLED = False
 print("  reserve asymmetric threshold: on after 4 sessions at step 0 ({0}), fades (asym, fade) {1} then "
       "step 1 ({2}); speaker-check flag only at session 8 ({3})".format(on_ok, _asym_trace, fade_ok, flag_ok))
 frac_ok = (_s3.asym_fractions(0) == (0.40, 1.30) and _s3.asym_fractions(None) == (1.0, 1.0)
-           and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'dot_onset'
+           and _s3.FADE_P_CORR == (0.8, 0.4, 0.2) and _s3.tail_mode(2) == 'cue_end'
            and _s3.tail_mode(1) == 'crossing' and _s3.ADVANCE_SESSIONS_AT_LAST_STEP == 1
            # a step saved under the old 6-step schedule is clamped to the last step
-           and _s3.tail_mode(5) == 'dot_onset' and _s3.p_corr(5) == 0.2
+           and _s3.tail_mode(5) == 'cue_end' and _s3.p_corr(5) == 0.2
            and _s3.end_session(dict(_s3.DEFAULT_PROGRESS, fade_step=4), True, 4.0, True)[2])
 _src3 = stage_source(3)
 _cue_complete = _re25.search(r"state_name='CueComplete',.*?output_actions=(\[[^\]]*\])", _src3, _re25.S)

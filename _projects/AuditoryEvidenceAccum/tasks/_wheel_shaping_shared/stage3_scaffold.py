@@ -13,7 +13,8 @@ trials, abort rate < 30%, click-weight criterion met -- choice_regression.py):
     step   p_corr   click tail          lose-shift payoff without listening
      0      0.8     until crossing      ~64%
      1      0.4     until crossing      ~58%
-     2      0.2     until DOT ONSET     ~55%    (silent during the response, as in Stage 4)
+     2      0.2     0.35s CUE ONLY      ~55%    (silent through the jitter and the response; until
+                                                 2026-12-16 it played until dot onset)
 (Shortened 2026-12-04 per instruction, from 0.8/0.6/0.4/0.2/0/0 with the tail until the crossing
 through step 4 and 2 qualifying sessions at step 5 to advance. A saved step 1 now means 0.4.)
 - Correction trials: after an error, the next trial repeats the same side with probability p_corr
@@ -36,7 +37,7 @@ position).
 """
 
 FADE_P_CORR = (0.8, 0.4, 0.2)
-FADE_TAIL = ('crossing', 'crossing', 'dot_onset')
+FADE_TAIL = ('crossing', 'crossing', 'cue_end')   # 'cue_end' was 'dot_onset' until 2026-12-16
 FADE_LAST_STEP = len(FADE_P_CORR) - 1
 
 QUALIFY_MIN_MAIN_TRIALS = 100
