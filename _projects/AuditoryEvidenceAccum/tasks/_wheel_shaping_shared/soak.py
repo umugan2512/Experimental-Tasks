@@ -11,6 +11,7 @@ Mouse profile (env vars, all optional):
   SOAK_P_REPEAT   P(repeat its last turn) -- a perseverating mouse
   SOAK_P_NOMOVE   P(no turn in the choice window), default 0.15
   SOAK_P_EARLY    P(turn before the dot), default 0.05
+  SOAK_P_EARLY_TURN P(the turn crosses inside Stage 3's 150ms early-turn guard), default 0.05
   SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-4 abort), default 0.03
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
@@ -209,29 +210,54 @@ def mouse_plan(state, conds):
         # fires on the loop's first pass: a later pass comes after the PC's PC_DotShown answer (the
         # fake loop's sleep is ~15ms on Windows), so `t > 0.002` never fired before 2026-12-16
         _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0]
-    if state in ('WheelPeriod', 'WheelDotPeriod') and rot:
+    if state in ('WheelPeriod', 'WheelDotPeriod', 'WheelResponse') and rot:
         # [left, right] by the sign of each event's threshold: conds order puts the REWARDED one
-        # first in Stages 3-5, and the asymmetric threshold uses different events per side
+        # first in Stages 3-5, and the asymmetric threshold uses different events per side.
+        # Stage 3 since 2026-12-16: WheelDotPeriod is a 150ms guard (both crossings -> EarlyTurn)
+        # and WheelResponse the rest of the window, so one turn is planned at WheelDotPeriod and
+        # carried into WheelResponse (TURN). SOAK_P_EARLY_TURN: P(the turn crosses inside the guard).
         lr = sorted(rot[:2], key=_ev_sign)
-        if random.random() < float(os.environ.get('SOAK_P_NOMOVE', '0.15')): return lambda t: None
-        delay = random.uniform(0.02, 0.8)
-        _pl = os.environ.get('SOAK_P_LEFT')   # biased mouse: P(turn toward the negative/left threshold)
-        _pr = os.environ.get('SOAK_P_REPEAT') # perseverating mouse: P(same side as its last turn)
-        _pc = os.environ.get('SOAK_P_CORRECT') # listening mouse: P(turn to the side that leads to Reward)
-        _good = [e for e in rot[:2] if conds.get(e) == 'Reward']
-        if _pc and len(_good) == 1:
-            ev = _good[0] if random.random() < float(_pc) else [e for e in rot[:2] if e != _good[0]][0]
-        elif _pr and LAST_SIDE[0] is not None and random.random() < float(_pr):
-            ev = lr[0] if LAST_SIDE[0] < 0 else lr[1]   # same SIDE as last time, whatever the event
+        guard = all(conds.get(e) == 'EarlyTurn' for e in rot[:2])
+
+        def choose_sign():
+            _pl = os.environ.get('SOAK_P_LEFT')   # biased mouse: P(turn toward the negative/left threshold)
+            _pr = os.environ.get('SOAK_P_REPEAT') # perseverating mouse: P(same side as its last turn)
+            _pc = os.environ.get('SOAK_P_CORRECT') # listening mouse: P(turn to the side that leads to Reward)
+            _good = [e for e in rot[:2] if conds.get(e) == 'Reward']
+            if _pc and len(_good) == 1:
+                ev = _good[0] if random.random() < float(_pc) else [e for e in rot[:2] if e != _good[0]][0]
+            elif _pr and LAST_SIDE[0] is not None and random.random() < float(_pr):
+                ev = lr[0] if LAST_SIDE[0] < 0 else lr[1]   # same SIDE as last time, whatever the event
+            else:
+                ev = (lr[0] if random.random() < float(_pl) else lr[1]) if _pl else random.choice(lr)
+            return -1 if ev == lr[0] else 1
+
+        if state == 'WheelResponse':
+            if not TURN.get('pending'):
+                return lambda t: None
         else:
-            ev = (lr[0] if random.random() < float(_pl) else lr[1]) if _pl else random.choice(lr)
-        sign = -1 if ev == lr[0] else 1
-        LAST_SIDE[0] = sign
-        fired = [False]
+            TURN.clear()
+            if random.random() < float(os.environ.get('SOAK_P_NOMOVE', '0.15')): return lambda t: None
+            if not guard:
+                delay = random.uniform(0.02, 0.8)
+            elif random.random() < float(os.environ.get('SOAK_P_EARLY_TURN', '0.05')):
+                delay = random.uniform(0.0, 0.08)    # crosses (delay + 0.05) inside the 150ms guard
+            else:
+                delay = random.uniform(0.2, 0.8)
+            TURN.update(pending=True, start=time.time() + delay, sign=None, started=False)
+        if TURN['sign'] is None and not guard:   # chosen where the Reward transition is visible
+            TURN['sign'] = choose_sign()
+
         def f(t):
-            if t >= delay and not fired[0]:
-                fired[0] = True; _turn(sign, 12, 0.05)
-            return ev if fired[0] and t >= delay + 0.05 else None
+            now = time.time()
+            if now >= TURN['start'] and not TURN['started']:
+                if TURN['sign'] is None:
+                    TURN['sign'] = choose_sign()
+                TURN['started'] = True; LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], 12, 0.05)
+            if TURN['started'] and now >= TURN['start'] + 0.05:
+                TURN['pending'] = False
+                return lr[0] if TURN['sign'] < 0 else lr[1]
+            return None
         return f
     if state in ('CuePeriod', 'DelayPeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
         return lambda t: rot[-1] if t > 0.05 else None
@@ -296,6 +322,7 @@ else:
     print('SOAK: using the REAL dot display (rig stimulus screen)', flush=True)
 import camera_recorder
 LAST_SIDE = [None]
+TURN = {}   # the planned turn, carried from WheelDotPeriod (guard) into WheelResponse
 class FakeCam(object):
     max_read_ms = 0.0; max_write_ms = 0.0; backend = 'FAKE'
     start_time_s = 0.0; output_path = 'session_video.avi'; fps = 30.0

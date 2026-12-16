@@ -1038,6 +1038,12 @@ class PlotFeeder(object):
                 state = trial['states'].get(outcome_state_name)
                 if state is not None and state[0] is not None:
                     kwargs['response_time_s'] = state[0]
+                    # Stage 3 (as its task, 2026-12-16): from the dot onset (WheelDotPeriod's start),
+                    # not from DotOn, the handshake before it. Stage 4 unchanged.
+                    dot_state = trial['states'].get('WheelDotPeriod')
+                    if (self.protocol_name == 'stage3_tone_side_association' and dot_state is not None
+                            and dot_state[0] is not None and dot_state[0] == dot_state[0]):
+                        kwargs['response_time_s'] = state[0] - dot_state[0]
                 cue = _val_float(trial, 'N_CLICKS_CUE_L') is not None   # Stage 3's click tail
                 n_l = _val_float(trial, 'N_CLICKS_CUE_L' if cue else 'N_CLICKS_L', self.session_vals)
                 n_r = _val_float(trial, 'N_CLICKS_CUE_R' if cue else 'N_CLICKS_R', self.session_vals)

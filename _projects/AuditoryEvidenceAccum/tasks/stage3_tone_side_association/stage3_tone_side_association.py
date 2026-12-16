@@ -222,6 +222,9 @@ VAR_QUIESCENCE_S = 0.1               # FIXED fallback only -- used unless 'quies
                                       # uninterrupted instead (see the trial loop below).
 VAR_STEADY_THRESHOLD_DEG = 4         # IBL convention, same as every other task -- hold-still deadzone
 VAR_RESPONSE_TIMEOUT_S = 5.0         # doc's own epoch table: response window <=5s
+VAR_EARLY_TURN_S = 0.150             # 2026-12-16: a response-threshold crossing in the first 150ms
+                                      # after the dot is an EarlyTurn (premature), never a choice --
+                                      # a turn that started before the dot can't earn a reward
 
 VAR_THRESHOLD_FINAL_DEG = 35         # matches this project's established final-task convention
 VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per explicit
@@ -869,15 +872,36 @@ while True:
             state_change_conditions={Bpod.Events.Tup: 'ITI'},
             output_actions=stop_on_end)
 
+        # The response window, split (2026-12-16): WheelDotPeriod (the dot onset -- it keeps the
+        # rotary zero and the '#' marker, so DOT_ONSET_TIME and ROTARY_MARKER keep their meaning) is
+        # the 150ms early-turn guard, where either crossing is an EarlyTurn; WheelResponse is the
+        # rest of the 5s window, where the crossings are the choice.
         sma.add_state(
             state_name='WheelDotPeriod',
-            state_timer=VAR_RESPONSE_TIMEOUT_S,
+            state_timer=VAR_EARLY_TURN_S,
+            state_change_conditions={
+                rewarded_event: 'EarlyTurn',
+                unrewarded_event: 'EarlyTurn',
+                Bpod.Events.Tup: 'WheelResponse',
+            },
+            output_actions=[(rotary_channel, reset_positions_trigger_id)])
+
+        sma.add_state(
+            state_name='WheelResponse',
+            state_timer=VAR_RESPONSE_TIMEOUT_S - VAR_EARLY_TURN_S,
             state_change_conditions={
                 rewarded_event: 'Reward',
                 unrewarded_event: 'ErrorConsumption',
                 Bpod.Events.Tup: 'NoResponse',
             },
-            output_actions=[(rotary_channel, reset_positions_trigger_id)])
+            output_actions=[])
+
+        # Premature: freezes the dot (cleared on the usual J2) and stops the clicks, as a crossing.
+        sma.add_state(
+            state_name='EarlyTurn',
+            state_timer=0.1,
+            state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
+            output_actions=[('SoftCode', SOFTCODE_CROSSED)] + stop_on_end)
 
         sma.add_state(
             state_name='Reward',
@@ -1132,6 +1156,8 @@ while True:
             outcome_state, outcome, rewarded = 'ErrorConsumption', 'NoReward', False
         elif was_visited(visited, 'NoResponse'):
             outcome_state, outcome, rewarded = 'NoResponse', 'NoResponse', False
+        elif was_visited(visited, 'EarlyTurn'):
+            outcome_state, outcome, rewarded = 'EarlyTurn', 'Abort', False
         elif was_visited(visited, 'MovedBeforeDot'):
             outcome_state, outcome, rewarded = 'MovedBeforeDot', 'Abort', False
         elif was_visited(visited, 'DotTimeout'):
@@ -1141,7 +1167,7 @@ while True:
         # Premature trials in the choice machine: same cost as an abort (7s, same side re-offered,
         # counted toward consecutive aborts); not choices, so not in the debiaser, the regression
         # or accuracy, and prev_error_side is left as it was.
-        premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
+        premature_type = {'MovedBeforeDot': 'pre_dot', 'EarlyTurn': 'early_turn'}.get(outcome_state)
         if premature_type is not None:
             total_premature += 1
             consecutive_aborts += 1
@@ -1232,11 +1258,11 @@ while True:
         if rewarded:
             reward_time_abs = send_t + visited['Reward'][-1][0]
 
-        # WheelDotPeriod is state index 0 of `sma`, so its own trial-relative outcome timestamp IS
-        # already "time since go-cue" -- no extra send_t arithmetic needed. click_diff (signed
-        # click-count evidence) feeds the psychometric curve; both are None (and simply not fed to
-        # the panel) for a NoResponse trial, matching add_trial()'s own gating.
-        response_time_s = (visited[outcome_state][-1][0]
+        # Response time = the crossing (outcome state's start) - WheelDotPeriod's start (the dot
+        # onset); DotOn, the handshake, comes first in `sma`. click_diff (signed click-count
+        # evidence) feeds the psychometric curve; both are None (and simply not fed to the panel)
+        # for a NoResponse/premature trial, matching add_trial()'s own gating.
+        response_time_s = (visited[outcome_state][-1][0] - visited['WheelDotPeriod'][-1][0]
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
 
