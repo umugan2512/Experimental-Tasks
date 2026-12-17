@@ -121,6 +121,10 @@ SESSION_VAL_FIELDS = [
     ('incorrect_iti_s', 'INCORRECT_ITI_S', 'num', 'first'),
     ('stage3_rules', 'STAGE3_RULES', 'str', 'first'),            # 2026-12-16: which Stage 3 rules
     ('low_z_warning', 'STAGE3_LOW_Z_WARNING', 'str', 'last'),    # low click z at the last step
+    # per-animal overrides (subject_overrides.py; only UM002) -- blank for every other animal
+    ('click_freq_override', 'CLICK_FREQ_OVERRIDE', 'str', 'first'),
+    ('right_turn_threshold_deg', 'RIGHT_TURN_THRESHOLD_DEG', 'num', 'first'),
+    ('right_turn_threshold_next_deg', 'RIGHT_TURN_THRESHOLD_NEXT_DEG', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -145,6 +149,7 @@ STATE_KEY_COLUMNS = {
     'recent_directions': None,
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
+    'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
 }
 
 
@@ -213,6 +218,24 @@ def _minutes(seconds):
     return round(seconds / 60.0, 1) if seconds is not None else None
 
 
+_ATTEMPT_VAL_PROTOCOLS = ('stage3_tone_side_association', 'stage4_clicks_direction')
+
+
+def _with_attempt_vals(vals, attempt):
+    """ A machine's vals with every session_csv_parser.ATTEMPT_KEYS entry replaced by its own
+    attempt's (dropped when the attempt has none). """
+    out = {k: v for k, v in vals.items() if k not in session_csv_parser.ATTEMPT_KEYS}
+    out.update(attempt)
+    return out
+
+
+def _counts_attempt(protocol_name, trial):
+    """ Whether this machine counts once for its attempt's TRIAL_TYPE tallies: the attempt's first
+    machine under attempt values, every machine otherwise (as before). """
+    return (protocol_name not in _ATTEMPT_VAL_PROTOCOLS
+            or session_csv_parser.is_attempt_start(trial))
+
+
 def summarize_session(path, parsed=None):
     """ Parses one session CSV and returns a flat dict of everything the training log wants for
     one row, or None if the file has no recognizable protocol name OR the protocol has no
@@ -238,6 +261,12 @@ def summarize_session(path, parsed=None):
     date = session_started.split(' ')[0] if session_started else ''
 
     trials = session_csv_parser.real_trials(trials)
+    if protocol_name in _ATTEMPT_VAL_PROTOCOLS:
+        # Each attempt's TRIAL_TYPE, TRIAL_SIDE, P_RIGHT_TARGET, QUIESCENCE_SCALE_S... are written
+        # before its first machine and so parsed into the PREVIOUS machine's vals; give every
+        # machine its own attempt's instead (session_csv_parser.attempt_vals(), 2026-12-17).
+        trials = [dict(t, vals=_with_attempt_vals(t['vals'], a)) for t, a in
+                  zip(trials, session_csv_parser.attempt_vals(trials, session_vals))]
 
     reward_count = withheld_count = no_movement_count = 0
     incorrect_count = wheel_abort_count = 0
@@ -298,9 +327,11 @@ def summarize_session(path, parsed=None):
             r_count += 1
         lick_count += len(session_csv_parser.trial_licks(trial))   # chatter merged
 
-        if trial_type == 'warmup':
+        # One count per attempt: with attempt values, every machine of an attempt (Stage 3/4: cue
+        # and choice) carries its TRIAL_TYPE, so count it at the attempt's first machine only.
+        if trial_type == 'warmup' and _counts_attempt(protocol_name, trial):
             warmup_trial_count += 1
-        elif trial_type == 'repeat':
+        elif trial_type == 'repeat' and _counts_attempt(protocol_name, trial):
             repeat_trial_count += 1
 
     accuracy_aos = (main_trial_correct_count / float(main_trial_total)
@@ -394,7 +425,8 @@ def summarize_session(path, parsed=None):
     struct_mat_path = os.path.splitext(path)[0] + '_struct.mat'
     session_struct_path = struct_mat_path if os.path.exists(struct_mat_path) else None
 
-    correction_trial_count = sum(1 for t in trials if t['vals'].get('TRIAL_TYPE') == 'correction')
+    correction_trial_count = sum(1 for t in trials if t['vals'].get('TRIAL_TYPE') == 'correction'
+                                 and _counts_attempt(protocol_name, t))
     return dict(_session_val_fields(trials, session_vals), **{
         'correction_trial_count': correction_trial_count,
         'session_started': session_started,
@@ -805,6 +837,9 @@ COLUMNS = [
     ('advance_ready', 'Advance ready (Stage 3)'),
     ('low_z_warning', 'Low click z at last step (Stage 3)'),
     ('stage3_rules', 'Stage 3 rules'),
+    ('click_freq_override', 'Click freq override'),
+    ('right_turn_threshold_deg', 'Right-turn threshold (deg)'),
+    ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),

@@ -91,6 +91,7 @@ import session_csv_parser
 import debiasing
 import choice_regression
 import click_train_v2 as click_train
+import subject_overrides
 from wheel_shaping_plots import WheelShapingPlots
 from bpod_trial_helpers import TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN
 from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
@@ -427,8 +428,16 @@ wheel_abort_event_neg, wheel_abort_event_pos = event_names[4], event_names[5]
 hifi = hifi_setup.connect_hifi(my_bpod, sampling_rate=VAR_HIFI_SAMPLING_RATE)
 hifi_stop_msg_id, hifi_channel = hifi_setup.build_stop_trigger(my_bpod)
 
+# Per-animal click frequencies (subject_overrides.py, only UM002 has any): 4/10 kHz for everyone
+# else, and then build_waveform() gets no frequency arguments, as before.
+LEFT_HZ, RIGHT_HZ = subject_overrides.click_frequencies(
+    VAR_SUBJECT_ID, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+CLICK_FREQ_OVERRIDE = subject_overrides.frequency_override_label(VAR_SUBJECT_ID)
+CLICK_FREQ_KWARGS = ({'left_freq_hz': LEFT_HZ, 'right_freq_hz': RIGHT_HZ}
+                     if CLICK_FREQ_OVERRIDE is not None else {})
+subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)
 VAR_LEFT_AMPLITUDE_SCALE, VAR_RIGHT_AMPLITUDE_SCALE = hifi_setup.compute_calibrated_amplitudes(
-    VAR_TARGET_SPL_DB, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+    VAR_TARGET_SPL_DB, LEFT_HZ, RIGHT_HZ)
 
 my_bpod.register_value('LEFT_THRESHOLD_DEG', -VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
@@ -452,8 +461,10 @@ if ITI_RESET_FROM_S is not None:
     my_bpod.register_value('ITI_RESET_FROM_S', ITI_RESET_FROM_S)
     print("ITI fixed at {0:.2f}s from Stage 3 on (saved value was {1:.2f}s)".format(
         VAR_ITI_S, ITI_RESET_FROM_S), flush=True)
-my_bpod.register_value('LEFT_FREQ_HZ', click_train.VAR_LEFT_FREQ_HZ)
-my_bpod.register_value('RIGHT_FREQ_HZ', click_train.VAR_RIGHT_FREQ_HZ)
+my_bpod.register_value('LEFT_FREQ_HZ', LEFT_HZ)
+my_bpod.register_value('RIGHT_FREQ_HZ', RIGHT_HZ)
+if CLICK_FREQ_OVERRIDE is not None:
+    my_bpod.register_value('CLICK_FREQ_OVERRIDE', CLICK_FREQ_OVERRIDE)
 
 log_python_t0 = host_clock.now()
 runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POLL_HZ,
@@ -573,7 +584,7 @@ def _make_trial_audio(side):
         clicks[0], hifi.sampling_rate,
         amplitude_scale_left=VAR_LEFT_AMPLITUDE_SCALE * attenuation_mult,
         amplitude_scale_right=VAR_RIGHT_AMPLITUDE_SCALE * attenuation_mult,
-        stim_duration_s=VAR_STIM_DURATION_S)
+        stim_duration_s=VAR_STIM_DURATION_S, **CLICK_FREQ_KWARGS)
     return clicks, np.array([left_wave, right_wave])
 
 
@@ -1157,8 +1168,11 @@ while True:
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = trial_clicks['realized_delta'] if response_time_s is not None else None
 
+        # Display only: the turn's rotary sign for the movement raster (a right turn, response 'R',
+        # is the negative crossing: rewarded_event for R clicks is left_event).
+        turn_sign = None if response is None else (-1 if response == 'R' else 1)
         bench_plots.add_trial(side, cur_response_threshold_deg if response is not None else 0.0,
-                               cur_response_threshold_deg, outcome,
+                               cur_response_threshold_deg, outcome, turn_sign=turn_sign,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,

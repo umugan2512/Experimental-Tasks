@@ -750,7 +750,38 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   set the correct turn to 14° (40% of 35°) while the dot gain is sized to the nominal threshold, so
   at the crossing the dot was only ~40% of the way to the screen edge. The task ignores a saved
   `asym_step` and `end_session()` clears it. Don't re-enable it without sizing the dot gain to
-  the threshold actually in use (and the user ruled out a per-direction gain).
+  the threshold actually in use. (The user ruled out a per-direction gain for that scaffold on
+  2026-12-14, then asked for one for UM002's right-turn threshold on 2026-12-16 -- see next bullet.)
+- **Per-animal overrides live in `_wheel_shaping_shared/subject_overrides.py` (since 2026-12-16;
+  only UM002).** Every other animal must get exactly the normal behaviour, per explicit
+  instruction ("make sure that this only affects UM002"): the stage scripts branch on the override
+  (`RIGHT_TURN_DEG is not None`, `CLICK_FREQ_OVERRIDE is not None`) and otherwise run the
+  unchanged path, registering no new VALs or state keys. UM002: right-side clicks at 8 kHz
+  (Stages 3 and 4; the stage refuses to start until `calibrate_sound.py` has an R / 8 kHz fit on
+  that rig, since `get_calibrated_amplitude()` would silently play full amplitude), and in Stage 3
+  every right turn (raw negative) crosses at 15°, +5° per session with >= 40% right turns over
+  >= 100 responded, up to 35°. `DotDisplay.set_deg_to_px_gains(neg, pos)` keeps the dot reaching
+  the screen edge at each direction's own threshold; `run_trial_render_loop` takes a
+  `(neg, pos)` threshold. Section 40 of the suite checks that only UM002 is affected.
+  Since 2026-12-17 UM002's Stage 3 aborts also have no white-screen flash
+  (`subject_overrides.abort_flash()`; the abort, its 7s and SoftCode 4 are unchanged), and its
+  `hu_debias_history` was cleared once by hand (hand-helped trials; backup in that day's session
+  scratchpad only).
+- **Read Stage 3/4 per-trial values through `session_csv_parser.attempt_vals()`, never a parsed
+  trial's own `vals` (2026-12-17).** An attempt's `TRIAL_SIDE`, `TRIAL_TYPE`, `CLICK_TIMES_L/R`,
+  `P_RIGHT_TARGET`, `E_RIGHT/E_LEFT`, `QUIESCENCE_SCALE_S`... (`ATTEMPT_KEYS`) are registered
+  before its first machine's `TRIAL` row, so the parser files them under the PREVIOUS machine.
+  The dashboard paired trial N's outcome with trial N+1's side and clicks ("the click display
+  doesn't show the side I heard"), and the training log's Stage 3 `Accuracy (gamma=1.0)` used the
+  next trial's `TRIAL_TYPE` (a trial followed by a correction trial, i.e. an error, was dropped:
+  inflated, e.g. 11-23 logged 86% vs the task's own 50%). The task itself always used the right
+  side. The parser now also keeps each machine's post-`*LICK_TIMES_OUT` VALs as `next_vals`
+  (mixed with that trial's own late post-outcome VALs, hence the `ATTEMPT_KEYS` filter);
+  `attempt_vals()` hands each attempt its own, shared by its cue and choice machines, so count
+  per-attempt tallies at the attempt's first machine (`is_attempt_start()`). Suite section 41
+  checks every recorded Stage 3/4 session's side against the crossing that ended each trial
+  (3783/3783). Stage 1/2 readers are unchanged. The movement raster (Stages 3/4) now plots the
+  actual crossing's rotary sign, and click-raster labels read `R→− #12 ✓`, coloured by click side.
 - **Stage 3 rules of 2026-12-16 (the user's `stage3_dot_jitter_for_claude_code.md`; session VAL
   `STAGE3_RULES`, change it with any Stage 3 rule change since `GIT_COMMIT` is `unknown` on the
   rig)** -- details in `parameter_progression.md` §4, §5, "Stage 3", stops, punishment:
@@ -764,7 +795,9 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     per instruction). Every turn before the dot costs 7s, re-offers the side, and flashes the
     stimulus screen white for 0.5s inside those 7s (no LED; SoftCode 4). Errors stay dark.
   - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
-    steps back. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
+    steps back.
+  - `STAGE3_RULES='2026-12-17'`: a response timeout counts in the Hu debiaser as an error on its
+    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
     machines.
   - Wheel turns are always shown as ±180° (per instruction): the stillness check only folds each
     sample step into ±180° and reports a movement size; nothing is unwrapped for display.

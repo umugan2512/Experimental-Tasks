@@ -145,7 +145,7 @@ re-present the same side with p = 0.80", which paid a lose-shift animal 62% with
 
 | Within-session | Across-session |
 |---|---|
-| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. The abort re-offer (same side again, `TRIAL_TYPE='repeat'`) is separate and stays. VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-4. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
+| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. **Stage 3 also records a response timeout as an error on its side** (since 2026-12-17, per instruction, `stage3_scaffold.debiaser_entry()`, `STAGE3_RULES='2026-12-17'`): an animal that freezes on one side's trials counts in that side's error rate and in the side fraction, instead of vanishing from both (which kept offering the frozen side: ~91% of trials for a mouse that always freezes on R and is perfect on L, now ~84%; ~79% → ~61% at 75% correct on L). A timeout is still not a choice: not in accuracy, the regression or the warm-up, and no correction trial follows it. Aborts and `DotTimeout` stay out. Stage 4 still records responses only. The abort re-offer (same side again, `TRIAL_TYPE='repeat'`) is separate and stays. VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-4. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
 
 ## Stage 3: fading scaffolds (since 2026-11-11, spec A7)
 
@@ -265,6 +265,24 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
 - A plain timeout (`NoResponse`, no choice made at all) gets neither the punishment flash nor
   either of these — it proceeds straight to the normal ITI (§2).
 - None of these durations are staircased or persisted — they're fixed per-stage constants.
+
+## Per-animal overrides (`subject_overrides.py`)
+
+One place for deviations that apply to a single animal; every other animal gets the normal
+values, and the stage scripts take their normal code path for it.
+
+**UM002 (since 2026-12-16, per instruction).** In Stage 3 it was 94–98% correct on L-click trials
+(4 kHz) but 50–70% on R-click trials (10 kHz), with most of its response timeouts there, and only
+~37% of its choices were right turns. Its Stage 2 turns already favoured the left turn (~65%).
+
+| Change | Within-session | Across-session |
+|---|---|---|
+| Right-side clicks at **8 kHz** (was 10 kHz; one octave from the 4 kHz left clicks), Stages 3 and 4 | Fixed. `RIGHT_FREQ_HZ`, `CLICK_FREQ_OVERRIDE='R=8000'`. Needs an R / 8 kHz fit in `Calibration/calibrate_sound.py` on the rig; without one the stage refuses to start for UM002. | — |
+| **No white-screen flash on aborts** (turns before the dot), Stage 3 only, since 2026-12-17 | The abort itself is unchanged: the trial ends, 7s, the same side again, SoftCode 4 still marks the outcome. `ABORT_FLASH_S=0`, `ABORT_FLASH_OVERRIDE='off'`. | — |
+| A smaller threshold for **every right turn** (raw negative rotary: the turn that moves the dot right, correct on R-click trials), Stage 3 only | Fixed per session: `RIGHT_TURN_THRESHOLD_DEG` (rotary slot 2 = −that; `LEFT_THRESHOLD_DEG` raw-sign VAL follows). The dot gets a separate gain per direction, so it reaches the screen edge at −`RIGHT_TURN_THRESHOLD_DEG` and at +35° alike (the full span both ways). | Starts at **15°**; **+5°** after a session with ≥ 100 responded trials and ≥ 40% of them right turns, correct or not (`RIGHT_TURN_FRACTION`, `RIGHT_TURN_GOOD_SESSION`, `RIGHT_TURN_THRESHOLD_NEXT_DEG`), capped at the normal threshold (35°), where the override stops applying. Persisted as `right_turn_threshold_deg`. |
+
+UM002's saved `hu_debias_history` was cleared once on 2026-12-17 (per instruction: it held
+hand-helped trials); its first session after that starts the debiaser from an empty history.
 
 ## Known quirks (not fixed here)
 

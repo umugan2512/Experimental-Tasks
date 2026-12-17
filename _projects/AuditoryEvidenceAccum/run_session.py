@@ -841,6 +841,20 @@ def _val_str(trial, key, session_vals=None):
     return v
 
 
+def _crossing_sign(trial, config):
+    """ -1/+1: the rotary sign of the response-threshold crossing that started the trial's
+    Reward/ErrorConsumption state (Stage 3/4: config's left_event = the negative threshold), None
+    when no outcome crossing was found. """
+    for name in tuple(config.get('rewarded_states', ())) + tuple(config.get('incorrect_states', ())):
+        occ = trial['states'].get(name)
+        if occ is None or occ[0] is None or occ[0] != occ[0]:
+            continue
+        for event, sign in ((config.get('left_event'), -1), (config.get('right_event'), 1)):
+            if any(abs(t - occ[0]) < 1e-3 for t in trial['events'].get(event, [])):
+                return sign
+    return None
+
+
 def _click_times(v):
     """ A CLICK_TIMES_L/R VAL ('0.0123,0.0456,...', '' for no clicks) as a list of floats. The
     parser may already have turned a single-click value into a float. """
@@ -943,20 +957,29 @@ class PlotFeeder(object):
                 n_ready = i + 1
             else:
                 break
-        for trial in trials[self._n_fed:n_ready]:
-            kwargs = self._reconstruct_kwargs(trial)
+        # Stage 3/4: each attempt's side, type, clicks, debiaser values... are written before its
+        # first machine, so the parser files them under the PREVIOUS machine's 'vals'; read them
+        # per attempt instead (session_csv_parser.attempt_vals(), 2026-12-17).
+        attempts = (session_csv_parser.attempt_vals(trials, self.session_vals)
+                    if self.info['stage'] in (3, 4, 5) else [None] * len(trials))
+        for trial, attempt in zip(trials[self._n_fed:n_ready], attempts[self._n_fed:n_ready]):
+            kwargs = self._reconstruct_kwargs(trial, attempt)
             if kwargs is not None:
                 self.plots.add_trial(**kwargs)
         self._n_fed = max(self._n_fed, n_ready)
 
-    def _reconstruct_kwargs(self, trial):
+    def _reconstruct_kwargs(self, trial, attempt=None):
+        """ attempt: Stage 3/4's per-attempt VALs (session_csv_parser.attempt_vals()); None for
+        Stage 1/2, which read everything from the trial's own vals as before. """
         info = self.info
         config = session_csv_parser.PROTOCOL_CONFIG[self.protocol_name]
         if _val_float(trial, 'CUE_ONSET_TIME') is not None:
             self._last_cue_onset = _val_float(trial, 'CUE_ONSET_TIME')
         outcome_raw, event_side, _reward_duration, _consumed = session_csv_parser.classify_trial(
             trial, config)
-        side = _val_str(trial, 'TRIAL_SIDE', self.session_vals) or event_side or 'R'
+        # `av` is the trial for every per-attempt VAL: the attempt's values in Stage 3/4.
+        av = trial if attempt is None else {'vals': attempt}
+        side = _val_str(av, 'TRIAL_SIDE', self.session_vals) or event_side or 'R'
         outcome = info['outcome_map'].get(outcome_raw)
         if outcome is None:
             return None   # 'unknown' -- no recognizable outcome states visited, nothing to plot
@@ -964,11 +987,11 @@ class PlotFeeder(object):
         # A trial without its own value (the session's last one: Stage 3-4's per-trial VALs are
         # registered before the next TRIAL row) keeps the last one seen, not the session's first --
         # Stage 4's threshold staircases within a session since 2026-12-04.
-        threshold_deg = trial['vals'].get(info['threshold_key'])
-        threshold_deg = (_val_float(trial, info['threshold_key']) if threshold_deg is not None
+        threshold_deg = av['vals'].get(info['threshold_key'])
+        threshold_deg = (_val_float(av, info['threshold_key']) if threshold_deg is not None
                          else self._last_threshold_deg)
         if threshold_deg is None:
-            threshold_deg = _val_float(trial, info['threshold_key'], self.session_vals)
+            threshold_deg = _val_float(av, info['threshold_key'], self.session_vals)
         self._last_threshold_deg = threshold_deg
         magnitude_deg = (threshold_deg or 0.0) if outcome_raw in info['crossed_outcomes'] else 0.0
         anchor = _trial_anchor(trial, info, self.session_vals)
@@ -1001,16 +1024,21 @@ class PlotFeeder(object):
             if iti_state is not None and iti_state[2] is not None:
                 kwargs['iti_s'] = iti_state[2]
         else:   # stage 3/4
-            trial_type = _val_str(trial, 'TRIAL_TYPE', self.session_vals)
+            trial_type = _val_str(av, 'TRIAL_TYPE', self.session_vals)
             kwargs['trial_type'] = trial_type
-            in_trial_threshold = _val_float(trial, 'CUE_ABORT_THRESHOLD_DEG', self.session_vals)
+            in_trial_threshold = _val_float(av, 'CUE_ABORT_THRESHOLD_DEG', self.session_vals)
             if in_trial_threshold is not None:
                 kwargs['in_trial_threshold_deg'] = in_trial_threshold
-            kwargs['quiescence_s'] = _val_float(trial, 'QUIESCENCE_SCALE_S')
-            kwargs['e_right'] = _val_float(trial, 'E_RIGHT')   # Hu debiaser, fresh draws only
-            kwargs['e_left'] = _val_float(trial, 'E_LEFT')
-            click_l = _val_str(trial, 'CLICK_TIMES_L')   # comma-joined seconds, '' for none
-            click_r = _val_str(trial, 'CLICK_TIMES_R')
+            kwargs['quiescence_s'] = _val_float(av, 'QUIESCENCE_SCALE_S')
+            kwargs['e_right'] = _val_float(av, 'E_RIGHT')   # Hu debiaser, fresh draws only
+            kwargs['e_left'] = _val_float(av, 'E_LEFT')
+            # The turn that ended the trial, as a rotary sign (the crossing's own threshold sign):
+            # the movement raster plots it where the wheel went, not at the click side.
+            turn_sign = _crossing_sign(trial, config)
+            if turn_sign is not None:
+                kwargs['turn_sign'] = turn_sign
+            click_l = _val_str(av, 'CLICK_TIMES_L')   # comma-joined seconds, '' for none
+            click_r = _val_str(av, 'CLICK_TIMES_R')
             if click_l is not None and click_r is not None:
                 kwargs['click_times_l'] = _click_times(click_l)
                 kwargs['click_times_r'] = _click_times(click_r)
@@ -1023,8 +1051,8 @@ class PlotFeeder(object):
 
             if trial_type in ('repeat', 'correction'):   # the side was fixed, not drawn
                 p_right_target = 1.0 if side == 'R' else 0.0
-            elif _val_float(trial, 'P_RIGHT_TARGET', self.session_vals) is not None:
-                p_right_target = _val_float(trial, 'P_RIGHT_TARGET', self.session_vals)
+            elif _val_float(av, 'P_RIGHT_TARGET', self.session_vals) is not None:
+                p_right_target = _val_float(av, 'P_RIGHT_TARGET', self.session_vals)
             elif info['stage'] == 3:   # Stage 3 before 2026-11-11: the side was the block's/day's
                 p_right_target = 1.0 if side == 'R' else 0.0
             elif self._replay_prev_outcome == 'incorrect':   # sessions before the Hu debiaser
@@ -1045,9 +1073,9 @@ class PlotFeeder(object):
                     if (self.protocol_name == 'stage3_tone_side_association' and dot_state is not None
                             and dot_state[0] is not None and dot_state[0] == dot_state[0]):
                         kwargs['response_time_s'] = state[0] - dot_state[0]
-                cue = _val_float(trial, 'N_CLICKS_CUE_L') is not None   # Stage 3's click tail
-                n_l = _val_float(trial, 'N_CLICKS_CUE_L' if cue else 'N_CLICKS_L', self.session_vals)
-                n_r = _val_float(trial, 'N_CLICKS_CUE_R' if cue else 'N_CLICKS_R', self.session_vals)
+                cue = _val_float(av, 'N_CLICKS_CUE_L') is not None   # Stage 3's click tail
+                n_l = _val_float(av, 'N_CLICKS_CUE_L' if cue else 'N_CLICKS_L', self.session_vals)
+                n_r = _val_float(av, 'N_CLICKS_CUE_R' if cue else 'N_CLICKS_R', self.session_vals)
                 if n_l is not None and n_r is not None:
                     kwargs['click_diff'] = n_r - n_l
                 self._replay_prev_outcome = 'correct' if outcome_raw == 'rewarded' else 'incorrect'

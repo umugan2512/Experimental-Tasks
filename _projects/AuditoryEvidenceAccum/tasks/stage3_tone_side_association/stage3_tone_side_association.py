@@ -95,6 +95,7 @@ sys.path.insert(0, os.path.join(_TASK_DIR, '..', '..', '..', '_shared'))
 sys.path.insert(0, os.path.join(_TASK_DIR, '..', '..', '..', '..', 'Calibration'))
 import staircase
 import stage3_scaffold
+import subject_overrides
 import debiasing
 import choice_regression
 import session_state
@@ -244,9 +245,11 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-16b'          # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-17'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
-                                      # no early-turn guard, white-screen flash on aborts
+                                      # no early-turn guard, white-screen flash on aborts.
+                                      # '2026-12-17': a response timeout counts in the Hu debiaser
+                                      # as an error on its side
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -435,6 +438,24 @@ CLICK_STOP_CAP_S = VAR_STIM_DURATION_S if VAR_CLICK_TAIL_MODE == 'cue_end' else 
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 sides = stage3_scaffold.Stage3Sides(debiaser, VAR_P_CORR, np.random)
 
+# --- per-animal overrides (subject_overrides.py; only UM002 has any) ----------------------------------
+# For every other subject these are exactly the normal values: 4/10 kHz clicks, no right-turn
+# threshold (RIGHT_TURN_DEG None), so everything below takes the normal path.
+LEFT_HZ, RIGHT_HZ = subject_overrides.click_frequencies(
+    VAR_SUBJECT_ID, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+CLICK_FREQ_OVERRIDE = subject_overrides.frequency_override_label(VAR_SUBJECT_ID)
+CLICK_FREQ_KWARGS = ({'left_freq_hz': LEFT_HZ, 'right_freq_hz': RIGHT_HZ}
+                     if CLICK_FREQ_OVERRIDE is not None else {})
+subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)   # before any hardware
+# A smaller threshold for every right turn (raw negative rotary: the turn that moves the dot right,
+# correct on R-click trials), grown after good sessions until it equals VAR_RESPONSE_THRESHOLD_DEG.
+RIGHT_TURN_DEG = subject_overrides.right_turn_threshold(
+    VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
+NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG
+# The white-screen flash on a turn before the dot (UM002 has none since 2026-12-17). The abort
+# itself -- 7s, same side again, SoftCode 4 as the outcome marker -- is the same for every animal.
+ABORT_FLASH_ON = subject_overrides.abort_flash(VAR_SUBJECT_ID)
+
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
 my_bpod = Bpod()
@@ -450,7 +471,7 @@ reset_positions_trigger_id, rotary_channel = rotary_setup.build_reset_trigger(
 # correct turn's lower threshold and slots 2/3 the wrong turn's higher one.
 if VAR_ASYM_STEP is None:
     ALL_THRESHOLDS_DEG = [-VAR_STEADY_THRESHOLD_DEG, VAR_STEADY_THRESHOLD_DEG,
-                           -VAR_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
+                           -NEG_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
                            -VAR_CUE_ABORT_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG]
 else:
     _correct_deg = VAR_ASYM_CORRECT_FRACTION * VAR_RESPONSE_THRESHOLD_DEG
@@ -471,14 +492,16 @@ UNREWARDED_EVENT = {'R': right_event, 'L': left_event}
 # The render loop's position fallback must not freeze the dot before the wrong turn's (higher)
 # threshold has actually been crossed.
 RENDER_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG * max(1.0, VAR_ASYM_WRONG_FRACTION)
+if RIGHT_TURN_DEG is not None:   # per-animal right-turn threshold: (negative, positive)
+    RENDER_THRESHOLD_DEG = (RIGHT_TURN_DEG, RENDER_THRESHOLD_DEG)
 
 hifi = hifi_setup.connect_hifi(my_bpod, sampling_rate=VAR_HIFI_SAMPLING_RATE)
 hifi_stop_msg_id, hifi_channel = hifi_setup.build_stop_trigger(my_bpod)
 
 VAR_LEFT_AMPLITUDE_SCALE, VAR_RIGHT_AMPLITUDE_SCALE = hifi_setup.compute_calibrated_amplitudes(
-    VAR_TARGET_SPL_DB, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+    VAR_TARGET_SPL_DB, LEFT_HZ, RIGHT_HZ)
 
-my_bpod.register_value('LEFT_THRESHOLD_DEG', -VAR_RESPONSE_THRESHOLD_DEG)
+my_bpod.register_value('LEFT_THRESHOLD_DEG', -NEG_RESPONSE_THRESHOLD_DEG)   # raw-sign names
 my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
@@ -493,7 +516,11 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
-my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
+if ABORT_FLASH_ON:
+    my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
+else:   # per-animal override: the abort's timing is unchanged, the screen just isn't flashed
+    my_bpod.register_value('ABORT_FLASH_S', 0)
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'off')
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
@@ -501,8 +528,12 @@ if ITI_RESET_FROM_S is not None:
     my_bpod.register_value('ITI_RESET_FROM_S', ITI_RESET_FROM_S)
     print("ITI fixed at {0:.2f}s from Stage 3 on (saved value was {1:.2f}s)".format(
         VAR_ITI_S, ITI_RESET_FROM_S), flush=True)
-my_bpod.register_value('LEFT_FREQ_HZ', click_train.VAR_LEFT_FREQ_HZ)
-my_bpod.register_value('RIGHT_FREQ_HZ', click_train.VAR_RIGHT_FREQ_HZ)
+my_bpod.register_value('LEFT_FREQ_HZ', LEFT_HZ)
+my_bpod.register_value('RIGHT_FREQ_HZ', RIGHT_HZ)
+if CLICK_FREQ_OVERRIDE is not None:
+    my_bpod.register_value('CLICK_FREQ_OVERRIDE', CLICK_FREQ_OVERRIDE)
+if RIGHT_TURN_DEG is not None:
+    my_bpod.register_value('RIGHT_TURN_THRESHOLD_DEG', RIGHT_TURN_DEG)
 my_bpod.register_value('FADE_STEP', VAR_FADE_STEP)
 my_bpod.register_value('P_CORR', VAR_P_CORR)
 my_bpod.register_value('CLICK_TAIL_MODE', VAR_CLICK_TAIL_MODE)
@@ -542,6 +573,17 @@ dot_gain = rotary_setup.screen_direction_gain(
 dot.set_deg_to_px_gain(dot_gain)
 print("Dot gain calibrated to {0:.2f} px/wheel-deg (screen width {1}px, response threshold "
       "{2:.1f}deg)".format(dot_gain, screen_width_px, VAR_RESPONSE_THRESHOLD_DEG), flush=True)
+if RIGHT_TURN_DEG is not None:
+    # the dot reaches the same screen edge at the right turn's own (smaller) threshold
+    neg_dot_gain = rotary_setup.screen_direction_gain(
+        (VAR_DOT_EDGE_FRACTION * (screen_width_px / 2.0)) / RIGHT_TURN_DEG)
+    dot.set_deg_to_px_gains(neg_dot_gain, dot_gain)
+    print("{0}: right turns cross at {1:.1f}deg (left {2:.1f}deg), dot gain {3:.2f} px/deg for "
+          "right turns".format(VAR_SUBJECT_ID, RIGHT_TURN_DEG, VAR_RESPONSE_THRESHOLD_DEG,
+                               neg_dot_gain), flush=True)
+if CLICK_FREQ_OVERRIDE is not None:
+    print("{0}: clicks at L {1} Hz / R {2} Hz (override {3})".format(
+        VAR_SUBJECT_ID, LEFT_HZ, RIGHT_HZ, CLICK_FREQ_OVERRIDE), flush=True)
 
 render_interval = 1.0 / VAR_RENDER_HZ
 
@@ -641,7 +683,7 @@ def _make_trial_audio(side):
         clicks[0], hifi.sampling_rate,
         amplitude_scale_left=VAR_LEFT_AMPLITUDE_SCALE * attenuation_mult,
         amplitude_scale_right=VAR_RIGHT_AMPLITUDE_SCALE * attenuation_mult,
-        stim_duration_s=VAR_CLICK_TRAIN_S)
+        stim_duration_s=VAR_CLICK_TRAIN_S, **CLICK_FREQ_KWARGS)
     return clicks, np.array([left_wave, right_wave])
 
 
@@ -1046,7 +1088,8 @@ while True:
             runner, dot, camera, decision_done, RENDER_THRESHOLD_DEG, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_ABORT_FLASH,   # aborts only; errors don't flash
+            # aborts only; errors don't flash. None = no flash (per-animal override)
+            punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None,
             punish_flash_s=VAR_ABORT_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
             quiescence_gate=audio_uploaded,
@@ -1203,11 +1246,14 @@ while True:
         if trial_type == 'main' and correct is not None:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
+        # The debiaser: responses, and since 2026-12-17 a response timeout as an error on its side;
+        # never a correction trial (spec A7) or an abort (stage3_scaffold.debiaser_entry()).
+        hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)
+        if hu_entry is not None:
+            debiaser.record(*hu_entry)
         if correct is not None:
             if trial_type == 'correction':
                 correction_trial_count += 1
-            else:   # correction trials are not current trials of the debiaser (spec A7)
-                debiaser.record(side, correct)
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
                                   'fit': trial_type == 'main'})
             prev_error_side = side if correct is False else None
@@ -1270,8 +1316,11 @@ while True:
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
 
+        # The turn's rotary sign for the movement raster: a right turn (response 'R') is the
+        # negative crossing on this rig (REWARDED_EVENT['R'] = left_event).
+        turn_sign = None if response is None else (-1 if response == 'R' else 1)
         bench_plots.add_trial(side, VAR_RESPONSE_THRESHOLD_DEG if response is not None else 0.0,
-                               VAR_RESPONSE_THRESHOLD_DEG, outcome,
+                               VAR_RESPONSE_THRESHOLD_DEG, outcome, turn_sign=turn_sign,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,
@@ -1336,6 +1385,19 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+if RIGHT_TURN_DEG is not None:
+    # right turns = responded choices of 'R' (the R-click answer is the turn that moves the dot right)
+    _n_resp = len(choice_trials)
+    _n_right = sum(1 for c in choice_trials if c['choice'] == 'R')
+    _next_right = subject_overrides.next_right_turn_threshold(
+        RIGHT_TURN_DEG, _n_resp, _n_right, VAR_RESPONSE_THRESHOLD_DEG)
+    runner.register('RIGHT_TURN_FRACTION', round(_n_right / float(_n_resp), 4) if _n_resp else None)
+    runner.register('RIGHT_TURN_GOOD_SESSION',
+                    subject_overrides.is_good_right_turn_session(_n_resp, _n_right))
+    runner.register('RIGHT_TURN_THRESHOLD_NEXT_DEG', _next_right)
+    state.set('right_turn_threshold_deg', _next_right)
+    print("{0}: {1} of {2} choices were right turns -> right-turn threshold next session "
+          "{3:.1f}deg".format(VAR_SUBJECT_ID, _n_right, _n_resp, _next_right), flush=True)
 state.save()
 
 print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, premature rate={3:.1%} "

@@ -2719,6 +2719,316 @@ print("Section 39 result: {0}".format("PASS" if section39_pass else "FAIL -- see
 
 print()
 print("=" * 100)
+print("Section 40: per-animal overrides (subject_overrides.py) -- UM002 only")
+print("=" * 100)
+
+import subject_overrides as _so
+import click_train_v2 as _ct40
+
+# 1. Only UM002 is overridden; every other subject gets exactly the defaults.
+only_ok = (list(_so.OVERRIDES) == ['UM002']
+           and _so.click_frequencies('UM002', 4000, 10000) == (4000, 8000)
+           and _so.click_frequencies('UM001', 4000, 10000) == (4000, 10000)
+           and _so.click_frequencies('test', 4000, 10000) == (4000, 10000)
+           and _so.frequency_override_label('UM002') == 'R=8000'
+           and _so.frequency_override_label('UM001') is None
+           and _so.right_turn_threshold('UM001', None, 35.0) is None
+           and _so.right_turn_threshold('UM001', 15.0, 35.0) is None)
+print("  1. only UM002 overridden (8 kHz right clicks, right-turn threshold); UM001/test get the "
+      "defaults and no threshold: {0}".format(only_ok))
+
+# 2. The right-turn schedule: 15 -> +5 per good session (>= 100 responded, >= 40% right), capped at
+#    the normal threshold, after which the override stops applying.
+sched_ok = (_so.right_turn_threshold('UM002', None, 35.0) == 15.0
+            and _so.right_turn_threshold('UM002', 25.0, 35.0) == 25.0
+            and _so.right_turn_threshold('UM002', 35.0, 35.0) is None
+            and _so.next_right_turn_threshold(15.0, 100, 40, 35.0) == 20.0
+            and _so.next_right_turn_threshold(15.0, 100, 39, 35.0) == 15.0
+            and _so.next_right_turn_threshold(15.0, 99, 60, 35.0) == 15.0
+            and _so.next_right_turn_threshold(33.0, 200, 120, 35.0) == 35.0)
+print("  2. right-turn threshold 15deg, +5 after >= 40% right turns over >= 100 responded, capped at "
+      "35 then off: {0}".format(sched_ok))
+
+# 3. No calibration fit for an overridden frequency -> refuse; other subjects never checked.
+class _NoFit(object):
+    def get_amplitude_for_spl(self, channel, frequency_hz, target):
+        raise ValueError('no fit')
+class _Fit(object):
+    def get_amplitude_for_spl(self, channel, frequency_hz, target):
+        return 0.4
+try:
+    _so.require_sound_calibration('UM002', 70.0, calibration=_NoFit())
+    _refused = False
+except RuntimeError:
+    _refused = True
+_so.require_sound_calibration('UM002', 70.0, calibration=_Fit())
+_so.require_sound_calibration('UM001', 70.0, calibration=_NoFit())   # no override: never checked
+cal_ok = _refused
+print("  3. UM002 refuses to start without an 8 kHz fit, starts with one; UM001 never checked: "
+      "{0}".format(cal_ok))
+
+# 4. build_waveform: defaults byte-identical to passing the default frequencies; 8 kHz right channel.
+_cl40 = _ct40.draw_trial_clicks_with_cue('AOS', 'R', 0.35, train_duration_s=0.35)[0]
+_l0, _r0 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35)
+_l1, _r1 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35,
+                                left_freq_hz=_ct40.VAR_LEFT_FREQ_HZ, right_freq_hz=_ct40.VAR_RIGHT_FREQ_HZ)
+_l8, _r8 = _ct40.build_waveform(_cl40, 44100, stim_duration_s=0.35, right_freq_hz=8000)
+_seg = _r8[int(0.03 * 44100):]   # after the bilateral onset pulse: right clicks only
+_spec = np.abs(np.fft.rfft(_seg))
+_peak_hz = np.fft.rfftfreq(len(_seg), 1.0 / 44100)[int(np.argmax(_spec))]
+wave_ok = (np.array_equal(_l0, _l1) and np.array_equal(_r0, _r1) and abs(_peak_hz - 8000) < 150
+           and np.array_equal(_l8[int(0.03 * 44100):], _l0[int(0.03 * 44100):]))
+print("  4. build_waveform defaults unchanged; right channel at 8 kHz peaks at {0:.0f} Hz: {1}".format(
+    _peak_hz, wave_ok))
+
+# 5. Dot geometry: the dot reaches the same edge offset at -15deg (right turn) as at +35deg.
+try:
+    import dot_display as _dd40
+    import types as _types40
+    _obj = _types40.SimpleNamespace(_deg_to_px_gain=None, _neg_deg_to_px_gain=None)
+    _edge = 0.9 * 3072.0
+    _dd40.DotDisplay.set_deg_to_px_gains(_obj, -_edge / 15.0, -_edge / 35.0)
+    _off_neg = -15.0 * _dd40.DotDisplay._gain_for(_obj, -15.0)
+    _off_pos = 35.0 * _dd40.DotDisplay._gain_for(_obj, 35.0)
+    _sym = _types40.SimpleNamespace()
+    _dd40.DotDisplay.set_deg_to_px_gain(_sym, -2.0)
+    gain_ok = (abs(_off_neg - _edge) < 1e-6 and abs(_off_pos + _edge) < 1e-6
+               and _dd40.DotDisplay._gain_for(_sym, -10.0) == -2.0
+               and _dd40.DotDisplay._gain_for(_sym, 10.0) == -2.0)
+except ImportError as _e40:   # no Qt on this machine
+    print("    (dot_display not importable: {0})".format(_e40))
+    gain_ok = False
+print("  5. per-direction dot gain: edge at -15deg and at +35deg; one gain still symmetric: {0}".format(gain_ok))
+
+# 6. The stage scripts: the override only through the else-free normal path; new key mapped.
+_s3_40, _s4_40 = stage_source(3), stage_source(4)
+wiring40_ok = ('NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG' in _s3_40
+               and 'if RIGHT_TURN_DEG is not None:' in _s3_40
+               and "CLICK_FREQ_KWARGS = ({'left_freq_hz': LEFT_HZ, 'right_freq_hz': RIGHT_HZ}" in _s3_40
+               and 'if CLICK_FREQ_OVERRIDE is not None else {})' in _s3_40
+               and 'stim_duration_s=VAR_CLICK_TRAIN_S, **CLICK_FREQ_KWARGS)' in _s3_40
+               and 'stim_duration_s=VAR_STIM_DURATION_S, **CLICK_FREQ_KWARGS)' in _s4_40
+               and 'RIGHT_TURN_DEG' not in _s4_40
+               and build_training_log.STATE_KEY_COLUMNS.get('right_turn_threshold_deg') == 'right_turn_threshold_next_deg')
+print("  6. stage wiring (Stage 3 threshold + frequencies, Stage 4 frequencies only), persisted key "
+      "mapped: {0}".format(wiring40_ok))
+
+section40_pass = only_ok and sched_ok and cal_ok and wave_ok and gain_ok and wiring40_ok
+print("Section 40 result: {0}".format("PASS" if section40_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+# Section 41 (2026-12-17): each trial's own side in the parser/dashboard; a response timeout counts
+# in Stage 3's debiaser; UM002's aborts without the flash.
+# ==================================================================================================
+
+print()
+print("=" * 100)
+print("Section 41: attempt_vals (side/clicks per trial), NoResponse in the Stage 3 debiaser, "
+      "UM002 abort flash")
+print("=" * 100)
+
+import stage3_scaffold as _s3_41
+
+
+def _csv41(rows):
+    fd, path = tempfile.mkstemp(suffix='.csv')
+    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+        for r in rows:
+            f.write(';'.join(str(x) for x in r) + '\n')
+    return path
+
+
+def _pre41(side, ttype, clicks):
+    """ An attempt's pre-RUN VALs, written before its first machine (as Stage 3 does). """
+    left = clicks if side == 'L' else ''
+    right = clicks if side == 'R' else ''
+    return [('VAL', 'd', '', '', 'TRIAL_TYPE', ttype), ('VAL', 'd', '', '', 'TRIAL_SIDE', side),
+            ('VAL', 'd', '', '', 'RESPONSE_THRESHOLD_DEG', '35.0'),
+            ('VAL', 'd', '', '', 'CLICK_TIMES_L', left), ('VAL', 'd', '', '', 'CLICK_TIMES_R', right),
+            ('VAL', 'd', '', '', 'TRIAL_INIT_START', '1.0')]
+
+
+def _cue41(aborted=False):
+    rows = [('TRIAL', 'd', '', '', 'New trial', ''),
+            ('STATE', 'd', 0.0, 0.3, 'WaitQuiescence', 0.3),
+            ('STATE', 'd', 0.3, 0.5 if aborted else 0.67, 'CuePeriod', 0.2)]
+    if aborted:
+        rows += [('STATE', 'd', 0.5, 0.5, 'WheelAbort', 0.0), ('STATE', 'd', 0.5, 7.5, 'AbortITI', 7.0),
+                 ('STATE', 'd', 'nan', 'nan', 'CueComplete', 'nan'),
+                 ('EVENT', 'd', 0.5, '', '', 'RotaryEncoder1_6')]
+    else:
+        rows += [('STATE', 'd', 0.67, 0.8, 'DotOnsetDelay', 0.13), ('STATE', 'd', 0.8, 0.8, 'CueComplete', 0.0),
+                 ('STATE', 'd', 'nan', 'nan', 'WheelAbort', 'nan')]
+    rows += [('END-TRIAL', 'd', '', '', 'The trial ended', ''),
+             ('VAL', 'd', '', '', 'CUE_LICK_TIMES_OUT', '')]
+    return rows
+
+
+def _choice41(outcome_state, neg_crossing):
+    t = 1.0
+    rows = [('TRIAL', 'd', '', '', 'New trial', ''),
+            ('STATE', 'd', 0.0, 0.02, 'DotOn', 0.02), ('STATE', 'd', 0.02, t, 'WheelDotPeriod', t - 0.02),
+            ('STATE', 'd', t, t + 0.1, outcome_state, 0.1),
+            ('EVENT', 'd', t, '', '', 'RotaryEncoder1_3' if neg_crossing else 'RotaryEncoder1_4'),
+            ('END-TRIAL', 'd', '', '', 'The trial ended', ''),
+            ('VAL', 'd', '', '', 'CHOICE_LICK_TIMES_OUT', ''),
+            ('VAL', 'd', '', '', 'CLICK_STOP_S', '0.35')]   # post-outcome, after the lick row
+    return rows
+
+
+_rows41 = ([('INFO', 'd', '', '', 'PROTOCOL-NAME', 'stage3_tone_side_association')]
+           + _pre41('R', 'warmup', '0.1,0.2') + _cue41() + _choice41('Reward', True)      # R correct: -
+           + _pre41('L', 'main', '0.05') + _cue41(aborted=True)                          # L abort
+           + _pre41('L', 'repeat', '0.06,0.07') + _cue41() + _choice41('ErrorConsumption', True)  # L wrong: -
+           + _pre41('R', 'main', '0.3'))                                                 # never ran
+_path41 = _csv41(_rows41)
+try:
+    _info41, _sv41, _tr41 = session_csv_parser.parse_session_csv(_path41)
+    _av41 = session_csv_parser.attempt_vals(_tr41, _sv41)
+    _inc41 = session_csv_parser.IncrementalSessionParser(_path41)
+    _inc41.update()
+    _inc_tr41 = _inc41.result()[2]
+finally:
+    os.remove(_path41)
+
+# 1. Each machine gets its own attempt's side and clicks (after an abort too, and trial 1 from
+#    session_vals); the legacy 'vals' are untouched; next_vals = the block after *LICK_TIMES_OUT.
+_sides41 = [a.get('TRIAL_SIDE') for a in _av41]
+_types41 = [a.get('TRIAL_TYPE') for a in _av41]
+attempt41_ok = (_sides41 == ['R', 'R', 'L', 'L', 'L']
+                and _types41 == ['warmup', 'warmup', 'main', 'repeat', 'repeat']
+                and _av41[1].get('CLICK_TIMES_R') == '0.1,0.2' and _av41[1].get('CLICK_TIMES_L') == ''
+                and 'CLICK_STOP_S' not in _av41[2]   # attempt 1's post-outcome value stays out
+                and _tr41[1]['vals'].get('TRIAL_SIDE') == 'L'   # legacy filing, unchanged
+                and _tr41[1]['next_vals'].get('TRIAL_SIDE') == 'L'
+                and 'CLICK_STOP_S' in _tr41[1]['next_vals']
+                and 'CHOICE_LICK_TIMES_OUT' not in _tr41[1]['next_vals']
+                and _tr41[0]['next_vals'] == {}   # nothing between the cue and choice machines
+                and [t['next_vals'] for t in _inc_tr41] == [t['next_vals'] for t in _tr41])
+print("  1. attempt_vals: each machine gets its own attempt's side/type/clicks; vals untouched; "
+      "incremental parser agrees: {0}".format(attempt41_ok))
+
+# 2. Real sessions on disk: the side attempt_vals gives each Reward/ErrorConsumption agrees with the
+#    crossing that ended it (R clicks: the negative crossing is correct). Skipped without sessions.
+_real41 = {'ok': 0, 'bad': 0}
+_exp41 = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'experiments')
+import glob as _glob41
+for _stage41 in ('Stage3', 'Stage4'):
+    for _csvp41 in sorted(_glob41.glob(os.path.join(_exp41, _stage41, 'setups', '*', 'sessions', '*',
+                                                    '[0-9]*-[0-9]*.csv'))):
+        _i41, _s41, _t41 = session_csv_parser.parse_session_csv(_csvp41)
+        if 'stage' not in str(_i41.get('PROTOCOL-NAME', '')):
+            continue
+        for _t, _a in zip(_t41, session_csv_parser.attempt_vals(_t41, _s41)):
+            for _o in ('Reward', 'ErrorConsumption'):
+                _occ = _t['states'].get(_o)
+                if _occ is None or _occ[0] is None or _occ[0] != _occ[0]:
+                    continue
+                _ev = [e for e in ('RotaryEncoder1_3', 'RotaryEncoder1_4')
+                       if any(abs(x - _occ[0]) < 1e-3 for x in _t['events'].get(e, []))]
+                if len(_ev) != 1 or _a.get('TRIAL_SIDE') not in ('L', 'R'):
+                    continue   # e.g. the 12-14 asymmetric-threshold session's other events
+                _neg = _ev[0] == 'RotaryEncoder1_3'
+                _req = ('R' if _neg else 'L') if _o == 'Reward' else ('L' if _neg else 'R')
+                _real41['ok' if _req == _a['TRIAL_SIDE'] else 'bad'] += 1
+real41_ok = _real41['bad'] == 0
+print("  2. real sessions: attempt side vs the crossing that ended the trial: {0} agree, {1} disagree"
+      " -> {2}".format(_real41['ok'], _real41['bad'], real41_ok))
+
+# 3. The dashboard (run_session.PlotFeeder) fed the synthetic session: each click row has its own
+#    trial's side and ticks; the movement raster plots the crossing's sign (both turns negative).
+try:
+    import matplotlib as _mpl41
+    _mpl41.use('Agg')
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+    import run_session as _rs41
+    _feeder41 = _rs41.PlotFeeder('stage3_tone_side_association', _tr41[0]['vals'], _sv41)
+    _feeder41.feed_new_trials(session_csv_parser.real_trials(_tr41), session_ended=True)
+    _rows_fed41 = [(r[1], r[2], bool(r[4]), bool(r[5])) for r in _feeder41.plots._click_rows]
+    feeder41_ok = (_rows_fed41 == [('R', 'correct', False, True), ('L', 'abort', True, False),
+                                   ('L', 'incorrect', True, False)]
+                   and list(_feeder41.plots._magnitude_deg) == [-35.0, 0.0, -35.0])
+except ImportError as _e41:
+    print("    (run_session not importable: {0})".format(_e41))
+    feeder41_ok = False
+print("  3. dashboard: click rows = own side/ticks, movement raster = crossing sign: {0}".format(
+    feeder41_ok))
+
+# 4. debiaser_entry: responses as before; a timeout = an error on its side; nothing for correction
+#    trials, aborts or DotTimeout.
+entry41_ok = (_s3_41.debiaser_entry('main', 'Reward', 'L', True) == ('L', True)
+              and _s3_41.debiaser_entry('warmup', 'ErrorConsumption', 'R', False) == ('R', False)
+              and _s3_41.debiaser_entry('main', 'NoResponse', 'R', None) == ('R', False)
+              and _s3_41.debiaser_entry('repeat', 'NoResponse', 'L', None) == ('L', False)
+              and _s3_41.debiaser_entry('correction', 'NoResponse', 'R', None) is None
+              and _s3_41.debiaser_entry('correction', 'Reward', 'R', True) is None
+              and _s3_41.debiaser_entry('main', 'MovedBeforeDot', 'R', None) is None
+              and _s3_41.debiaser_entry('main', 'DotTimeout', 'R', None) is None)
+print("  4. debiaser_entry cases: {0}".format(entry41_ok))
+
+
+def _freeze_r41(acc_l, new_rule, seed=41, n=3000, p_corr=0.2):
+    """ A mouse that never answers R trials and is acc_l correct on L trials, through Stage3Sides
+    with correction trials, as the stage script records it. Returns (fraction of R trials after a
+    300-trial burn-in, correction trials right after a timeout, responded-trial accuracy). """
+    rng = np.random.RandomState(seed)
+    d41 = debiasing.HuDebiaser()
+    sides41 = _s3_41.Stage3Sides(d41, p_corr, rng)
+    prev_err, last_nr, n_r, n_tot, corr_after_nr, n_resp, n_corr = None, False, 0, 0, 0, 0, 0
+    for i in range(n):
+        side, is_corr = sides41.next_side(prev_err)
+        ttype = 'correction' if is_corr else 'main'
+        corr_after_nr += last_nr and is_corr
+        if side == 'R':
+            outcome_state, correct = 'NoResponse', None
+        else:
+            correct = bool(rng.random_sample() < acc_l)
+            outcome_state = 'Reward' if correct else 'ErrorConsumption'
+        entry = _s3_41.debiaser_entry(ttype, outcome_state, side, correct)
+        if not new_rule and outcome_state == 'NoResponse':
+            entry = None   # before 2026-12-17
+        if entry is not None:
+            d41.record(*entry)
+        if correct is not None:
+            n_resp += 1
+            n_corr += correct
+        prev_err = side if correct is False else None   # the task: a timeout leaves it None
+        last_nr = outcome_state == 'NoResponse'
+        if i >= 300:
+            n_tot += 1
+            n_r += side == 'R'
+    return n_r / float(n_tot), corr_after_nr, n_corr / float(max(n_resp, 1))
+
+
+# 5. The freezing mouse: ~60% R trials (75% correct on L), > 75% under the old rule; a perfect-left
+#    one drops from ~91% to ~84%; no correction trial ever follows a timeout; accuracy is over
+#    responded trials only (the L trials' 75%).
+_new75, _c75, _acc75 = _freeze_r41(0.75, True)
+_old75, _, _ = _freeze_r41(0.75, False)
+_new100, _, _ = _freeze_r41(1.0, True)
+_old100, _, _ = _freeze_r41(1.0, False)
+freeze41_ok = (0.55 <= _new75 <= 0.70 and _old75 > 0.75 and _new100 < _old100 - 0.04
+               and _c75 == 0 and abs(_acc75 - 0.75) < 0.04)
+print("  5. always freezes on R, 75% correct on L: R trials {0:.0%} (old rule {1:.0%}); perfect on L: "
+      "{2:.0%} (old {3:.0%}); corrections after a timeout: {4}; accuracy {5:.0%} -> {6}".format(
+          _new75, _old75, _new100, _old100, _c75, _acc75, freeze41_ok))
+
+# 6. UM002's aborts have no flash; everyone else's keep it; the stage script wires both.
+_s3src41 = stage_source(3)
+flash41_ok = (_so.abort_flash('UM002') is False and _so.abort_flash('UM001') is True
+              and _so.abort_flash('test') is True
+              and 'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None' in _s3src41
+              and 'hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)'
+              in _s3src41)
+print("  6. abort flash off for UM002 only, wired in Stage 3; debiaser_entry used: {0}".format(flash41_ok))
+
+section41_pass = attempt41_ok and real41_ok and feeder41_ok and entry41_ok and freeze41_ok and flash41_ok
+print("Section 41 result: {0}".format("PASS" if section41_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+
+print()
+print("=" * 100)
 overall_pass = (section1_pass and section2_pass and section3_pass and section4_pass and
                  section5_pass and section6_pass and section7_pass and section8_pass and
                  section9_pass and section10_pass and section11_pass and section12_pass and
@@ -2741,6 +3051,8 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section36_pass and
                  section37_pass and
                  section38_pass and
-                 section39_pass)
+                 section39_pass and
+                 section40_pass and
+                 section41_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)

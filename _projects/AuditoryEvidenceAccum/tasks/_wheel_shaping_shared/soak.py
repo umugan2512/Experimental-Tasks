@@ -21,6 +21,8 @@ Mouse profile (env vars, all optional):
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
   SOAK_STATE_FILE  path: loaded at start, written by the stage's save(), so runs chain like days
+Subject: SOAK_SUBJECT (default 'SOAK') -- e.g. UM002 to exercise subject_overrides.py;
+  SOAK_FAKE_SOUND_CAL=1 pretends every (channel, frequency) has a sound-calibration fit
 """
 import csv, datetime, math, os, random, runpy, sys, tempfile, threading, time, types
 
@@ -111,7 +113,8 @@ class Bpod(object):
         BPOD[0] = self; self._uploaded = None
         started = pc()   # the preamble real pybpod writes, so build_training_log can read the CSV
         for k, v in (('PROTOCOL-NAME', os.path.splitext(os.path.basename(SCRIPT))[0]),
-                     ('SUBJECT-NAME', "['SOAK', 'x']"), ('SESSION-NAME', 'SOAK'),
+                     ('SUBJECT-NAME', "['%s', 'x']" % os.environ.get('SOAK_SUBJECT', 'SOAK')),
+                     ('SESSION-NAME', 'SOAK'),
                      ('SESSION-STARTED', started)):
             row('INFO', '', '', k, v)
     def register_value(self, k, v, flush=True): row('VAL', '', '', k, v)
@@ -290,7 +293,7 @@ def mouse_plan(state, conds, timer=None):
 proto = types.ModuleType('pybpodapi.protocol'); proto.Bpod = Bpod; proto.StateMachine = StateMachine
 sys.modules['pybpodapi'] = types.ModuleType('pybpodapi'); sys.modules['pybpodapi.protocol'] = proto
 class _Conf(object):
-    PYBPOD_SUBJECTS = ["['SOAK', 'x']"]
+    PYBPOD_SUBJECTS = ["['%s', 'x']" % os.environ.get('SOAK_SUBJECT', 'SOAK')]
     def __iadd__(self, o): return self
     def __getattr__(self, n): return None
 cm = types.ModuleType('confapp'); cm.conf = _Conf(); sys.modules['confapp'] = cm
@@ -333,9 +336,10 @@ class FakeDot(object):
     def clear(self): DOT['visible'] = False
     def pump(self): time.sleep(0.004)                 # ~ a real repaint
     def get_screen_width_px(self): return 2048
-    def set_deg_to_px_gain(self, g): pass
+    def set_deg_to_px_gain(self, g): DOT['gains'] = (g, g)
+    def set_deg_to_px_gains(self, neg, pos): DOT['gains'] = (neg, pos)
     def set_position_deg(self, p): DOT['visible'] = True
-    def flash_white(self, s): pass
+    def flash_white(self, s): DOT['flashes'] = DOT.get('flashes', 0) + 1
     def close(self): pass
 import dot_display
 if os.environ.get('SOAK_REAL_DOT') != '1':
@@ -423,6 +427,13 @@ hs.connect_hifi = lambda b, usb_port=None, sampling_rate=None: FakeHifi(sampling
 hs.build_stop_trigger = lambda b: (2, 'Serial2')
 hs.build_play_trigger = lambda b, sound_index=0: (1, 'Serial2')
 hs.compute_calibrated_amplitudes = lambda *a: (1.0, 1.0); sys.modules['hifi_setup'] = hs
+if os.environ.get('SOAK_FAKE_SOUND_CAL') == '1':   # every (channel, frequency) has a fit
+    _sc = types.ModuleType('sound_calibration')
+    class _FakeSoundCalibration(object):
+        def get_amplitude_for_spl(self, channel, frequency_hz, target_spl_db): return 0.5
+    _sc.SoundCalibration = _FakeSoundCalibration
+    _sc.get_calibrated_amplitude = lambda *a, **k: 0.5
+    sys.modules['sound_calibration'] = _sc
 import numpy as _np
 gs = types.ModuleType('pybpod_hifi_module.utils.generate_sound')
 gs.pure_tone = lambda dur, freq, sr, *a, **k: _np.zeros(max(1, int(round(dur * sr))))
@@ -454,5 +465,6 @@ evs = set(r[5] for r in ROWS if r[0] == 'EVENT' and len(r) > 5)
 print('PC event names in CSV:', sorted(e for e in evs if e.startswith('PC_') or e.startswith('SoftCode')))
 with open(os.path.join(SESS, 'soak_machines.json'), 'w') as _f:   # per-machine states/HiFi STOPs
     json.dump(STATS['machines'], _f)
+print('DOT gains (neg, pos):', DOT.get('gains'), ' white flashes:', DOT.get('flashes', 0))
 print('SOAK_FOLDER', SESS)
 if FAKE_STATE: print('SAVED recent_directions:', ''.join(FAKE_STATE[-1].d.get('recent_directions') or []))
