@@ -17,10 +17,12 @@ UM002 only:
     trials and >= 40% of them right turns (correct or not), until it equals the normal threshold;
     the dot gain is set per direction so the dot still reaches the screen edge at each
     direction's own threshold.
+UM002 (2026-12-17, per instruction): no white-screen flash when it turns before the dot (Stage 3).
+The abort itself is unchanged: the trial ends, 7s, the same side is offered again.
 """
 
 OVERRIDES = {
-    'UM002': {'right_freq_hz': 8000, 'right_turn_start_deg': 15.0},
+    'UM002': {'right_freq_hz': 8000, 'right_turn_start_deg': 15.0, 'abort_flash': False},
 }
 
 RIGHT_TURN_STEP_DEG = 5.0          # per good session
@@ -78,6 +80,12 @@ def right_turn_threshold(subject, saved_deg, normal_deg):
         return None
     cur = o['right_turn_start_deg'] if saved_deg is None else float(saved_deg)
     return None if cur >= normal_deg - 1e-9 else cur
+
+
+def abort_flash(subject):
+    """ False if this subject's Stage 3 aborts (turns before the dot) get no white-screen flash;
+    True -- the normal behaviour -- for everyone else. """
+    return bool(_override(subject).get('abort_flash', True))
 
 
 def is_good_right_turn_session(n_responded, n_right):

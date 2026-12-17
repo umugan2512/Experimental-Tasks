@@ -1168,8 +1168,11 @@ while True:
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = trial_clicks['realized_delta'] if response_time_s is not None else None
 
+        # Display only: the turn's rotary sign for the movement raster (a right turn, response 'R',
+        # is the negative crossing: rewarded_event for R clicks is left_event).
+        turn_sign = None if response is None else (-1 if response == 'R' else 1)
         bench_plots.add_trial(side, cur_response_threshold_deg if response is not None else 0.0,
-                               cur_response_threshold_deg, outcome,
+                               cur_response_threshold_deg, outcome, turn_sign=turn_sign,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,

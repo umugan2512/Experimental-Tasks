@@ -21,6 +21,8 @@ criterion met, choice_regression.py):
 through step 4 and 2 qualifying sessions at step 5 to advance. A saved step 1 now means 0.4.)
 - Correction trials: after an error, the next trial repeats the same side with probability p_corr
   (fresh clicks). Otherwise -- and after every correct trial -- the side comes from the Hu debiaser.
+  A response timeout is recorded in the debiaser as an error on its side (debiaser_entry(), since
+  2026-12-17) but triggers no correction trial.
 - Click tail: the train keeps playing after the 0.35s cue window, through delay and J1 and on
   through the response window until the crossing / response timeout / abort, so the sound is
   present at the moment of the turn and at reward.
@@ -110,6 +112,24 @@ class Stage3Sides(object):
         if prev_error_side is not None and float(self.rng.random_sample()) < self.p_corr:
             return prev_error_side, True
         return self.debiaser.next_side(self.rng), False
+
+
+def debiaser_entry(trial_type, outcome_state, side, correct):
+    """ What a Stage 3 trial records in the Hu debiaser: (side, correct), or None for nothing.
+    - Reward / ErrorConsumption: (side, correct), as always.
+    - NoResponse (since 2026-12-17, per instruction): (side, False) -- an error on that side, so a
+      mouse that freezes on one side's trials counts in that side's error rate AND in the side
+      fraction (before, those trials vanished from both, and the draw kept offering the frozen
+      side: ~91% of trials for a mouse that always freezes on R). It is still not a choice: no
+      accuracy, no regression, no correction trial (the caller leaves those alone).
+    - Correction trials never (spec A7), and aborts / DotTimeout never. """
+    if trial_type == 'correction':
+        return None
+    if outcome_state in ('Reward', 'ErrorConsumption') and correct is not None:
+        return side, bool(correct)
+    if outcome_state == 'NoResponse':
+        return side, False
+    return None
 
 
 def session_qualifies(n_main_responded, premature_rate, criterion_met):

@@ -403,7 +403,7 @@ class WheelShapingPlots(object):
                    trial_type=None, in_trial_threshold_deg=None, p_right_target=None,
                    response_time_s=None, click_diff=None, stim_duration_s=None,
                    quiescence_s=None, day_water_ul=None, e_right=None, e_left=None,
-                   click_times_l=None, click_times_r=None, click_stop_s=None):
+                   click_times_l=None, click_times_r=None, click_stop_s=None, turn_sign=None):
         """ Call once per trial. side='L'/'R' (whichever direction the movement was, even if
         below threshold -- use the larger-magnitude direction for a NoMovement trial); magnitude_deg
         is the signed peak displacement that trial; outcome is 'Rewarded'/'Withheld'/'NoMovement'
@@ -443,10 +443,16 @@ class WheelShapingPlots(object):
         the trial's click times in seconds from cue onset (CLICK_TIMES_L/R), for the click raster.
         click_stop_s: when the clicks stopped (Stage 3's CLICK_STOP_S, else the abort or wheel
         crossing), same zero; clicks after it weren't heard and aren't drawn.
+        turn_sign (Stage 3/4, -1/+1): the rotary sign of the crossing that ended the trial; the
+        movement raster then plots magnitude_deg at that sign (where the wheel went, wrong turns
+        included), in the same sign convention as the click raster's labels. None: by `side`.
         """
         self._session_trial_count += 1
         self._trial_idx.append(self._session_trial_count)
-        signed_mag = magnitude_deg if side == 'R' else -magnitude_deg
+        if turn_sign is not None:
+            signed_mag = turn_sign * abs(magnitude_deg)
+        else:
+            signed_mag = magnitude_deg if side == 'R' else -magnitude_deg
         self._magnitude_deg.append(signed_mag)
         self._side_colors.append(OUTCOME_COLORS.get(outcome, 'gray'))
 
@@ -579,7 +585,10 @@ class WheelShapingPlots(object):
             self._raster_intrial_neg = ax.axhline(
                 0, color='tab:purple', linestyle='--', linewidth=0.8, alpha=0.7)
         ax.set_xlabel('trial')
-        ax.set_ylabel('signed peak movement (deg)')
+        if self._stage in (3, 4, 5):
+            ax.set_ylabel(u'turn, rotary sign (deg; \u2212 moves the dot right)', fontsize=8)
+        else:
+            ax.set_ylabel('signed peak movement (deg)')
         ax.set_title('Movement raster (watch for bimodality)')
         _style_axes(ax)
 
@@ -1179,7 +1188,7 @@ class WheelShapingPlots(object):
         ax.set_yticks([])
         ax.set_xlabel('s from cue onset (shaded: {0:g}s cue)'.format(staircase.CUE_DURATION_S),
                       fontsize=8)
-        ax.set_title(u'Clicks, last {0} trials (label: correct turn +/\u2212)'.format(
+        ax.set_title(u'Clicks, last {0} trials (label: click side \u2192 correct turn)'.format(
             CLICK_RASTER_ROWS), fontsize=8, pad=12)
         ax.tick_params(axis='x', labelsize=7)
         _legend_above(ax, ncol=3)
@@ -1202,10 +1211,12 @@ class WheelShapingPlots(object):
                 if times:
                     t_max = max(t_max, max(times))
             ticks.append(y)
-            labels.append(u'{0} #{1} {2}{3}'.format(
-                CORRECT_TURN_SIGN.get(side, '?'), row, _CLICK_RASTER_MARKS.get(out4, '?'),
+            # The click side and the turn that was correct for it, coloured like that side's
+            # ticks; the outcome is the mark after the trial number.
+            labels.append(u'{0}\u2192{1} #{2} {3}{4}'.format(
+                side, CORRECT_TURN_SIGN.get(side, '?'), row, _CLICK_RASTER_MARKS.get(out4, '?'),
                 ' c' if ttype in ('correction', 'repeat') else ''))
-            colors.append(_OUTCOME4_COLORS.get(out4, 'black'))
+            colors.append(_CLICK_COLORS.get(side, 'black'))
         for s in ('L', 'R'):
             self._click_coll[s].set_segments(segs[s])
         self._click_stop_coll.set_segments(stops)

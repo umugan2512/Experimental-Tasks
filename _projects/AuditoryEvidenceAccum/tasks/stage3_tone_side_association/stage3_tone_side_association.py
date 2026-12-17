@@ -245,9 +245,11 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-16b'          # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-17'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
-                                      # no early-turn guard, white-screen flash on aborts
+                                      # no early-turn guard, white-screen flash on aborts.
+                                      # '2026-12-17': a response timeout counts in the Hu debiaser
+                                      # as an error on its side
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -450,6 +452,9 @@ subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)  
 RIGHT_TURN_DEG = subject_overrides.right_turn_threshold(
     VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
 NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG
+# The white-screen flash on a turn before the dot (UM002 has none since 2026-12-17). The abort
+# itself -- 7s, same side again, SoftCode 4 as the outcome marker -- is the same for every animal.
+ABORT_FLASH_ON = subject_overrides.abort_flash(VAR_SUBJECT_ID)
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -511,7 +516,11 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
-my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
+if ABORT_FLASH_ON:
+    my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
+else:   # per-animal override: the abort's timing is unchanged, the screen just isn't flashed
+    my_bpod.register_value('ABORT_FLASH_S', 0)
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'off')
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
@@ -1079,7 +1088,8 @@ while True:
             runner, dot, camera, decision_done, RENDER_THRESHOLD_DEG, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_ABORT_FLASH,   # aborts only; errors don't flash
+            # aborts only; errors don't flash. None = no flash (per-animal override)
+            punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None,
             punish_flash_s=VAR_ABORT_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
             quiescence_gate=audio_uploaded,
@@ -1236,11 +1246,14 @@ while True:
         if trial_type == 'main' and correct is not None:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
+        # The debiaser: responses, and since 2026-12-17 a response timeout as an error on its side;
+        # never a correction trial (spec A7) or an abort (stage3_scaffold.debiaser_entry()).
+        hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)
+        if hu_entry is not None:
+            debiaser.record(*hu_entry)
         if correct is not None:
             if trial_type == 'correction':
                 correction_trial_count += 1
-            else:   # correction trials are not current trials of the debiaser (spec A7)
-                debiaser.record(side, correct)
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
                                   'fit': trial_type == 'main'})
             prev_error_side = side if correct is False else None
@@ -1303,8 +1316,11 @@ while True:
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
 
+        # The turn's rotary sign for the movement raster: a right turn (response 'R') is the
+        # negative crossing on this rig (REWARDED_EVENT['R'] = left_event).
+        turn_sign = None if response is None else (-1 if response == 'R' else 1)
         bench_plots.add_trial(side, VAR_RESPONSE_THRESHOLD_DEG if response is not None else 0.0,
-                               VAR_RESPONSE_THRESHOLD_DEG, outcome,
+                               VAR_RESPONSE_THRESHOLD_DEG, outcome, turn_sign=turn_sign,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,

@@ -32,6 +32,26 @@ STREAM_KEYS = ('WHEEL_POS', 'QUIESCENCE_RESET_TIME', 'WHEEL_CLOCK_OFFSET')
 # trial instead of the previous one. Registered inside an open trial (older sessions), unchanged.
 PRE_TRIAL_KEYS = ('TRIAL_INIT_START',)
 
+# Every stage registers a `*LICK_TIMES_OUT` VAL as the last row of each Bpod machine. VALs after it
+# and before the next TRIAL row belong to the NEXT trial: Stages 3/4 register TRIAL_SIDE,
+# TRIAL_TYPE, CLICK_TIMES_L/R, P_RIGHT_TARGET, E_RIGHT/E_LEFT, QUIESCENCE_SCALE_S, ... there,
+# before the next trial's first machine runs. They are still filed under the previous trial's
+# 'vals' (every existing consumer reads them there), and are ALSO kept as that trial's
+# 'next_vals' so attempt_vals() can give each trial its own (2026-12-17: the dashboard paired trial
+# N's outcome with trial N+1's side and clicks; the task itself always used the right side).
+LICK_OUT_SUFFIX = 'LICK_TIMES_OUT'
+# The per-attempt VALs Stages 3/4 register before an attempt's first machine runs (the trial loop up
+# to runner.upload(cue_sma)). Only these are read through attempt_vals(): the main thread's
+# post-outcome registrations (CLICK_STOP_S, ABORT, INCLUDED, ...) can also land after
+# *LICK_TIMES_OUT, so 'next_vals' mixes the two and is not itself "the next trial's values".
+ATTEMPT_KEYS = frozenset((
+    'TRIAL_TYPE', 'TRIAL_SIDE', 'CLICK_TIMES_L', 'CLICK_TIMES_R', 'N_CLICKS_L', 'N_CLICKS_R',
+    'N_CLICKS_CUE_L', 'N_CLICKS_CUE_R', 'STIM_SEED', 'STIM_RESAMPLES', 'STIM_DURATION_S',
+    'P_RIGHT_TARGET', 'P_RIGHT_DRAW', 'E_RIGHT', 'E_LEFT', 'F_RIGHT_EMPIRICAL', 'P_CORR',
+    'FADE_STEP', 'ASYM_STEP', 'CLICK_TAIL_MODE', 'CLICK_LEVEL_ATTENUATED',
+    'CUE_ABORT_THRESHOLD_DEG', 'RESPONSE_THRESHOLD_DEG', 'QUIESCENCE_DUR_S', 'QUIESCENCE_SCALE_S',
+    'ITI_S', 'DOT_ONSET_JITTER_S', 'AUDIO_SOURCE', 'AUDIO_PREP_MS', 'AUDIO_PREP_WAIT_MS'))
+
 # --- per-protocol state/event meaning -- extend as new protocols (Stage 3+) are built ---------------
 
 PROTOCOL_CONFIG = {
@@ -127,8 +147,10 @@ def parse_session_csv(path):
     session_vals: VAL rows registered BEFORE the first TRIAL marker (e.g. a once-at-startup
         registration like stage1_wheel_shaping.py's THRESHOLD_DEG, which isn't per-trial there).
     trials: list of {'states': {name: (start, end, duration)}, 'events': {name: [t, ...]},
-        'vals': {key: value_str}, 'bpod_start': float, 'bpod_end': float} in trial order
-        (bpod_start/bpod_end absent for a trial whose machine never finished). """
+        'vals': {key: value_str}, 'next_vals': {key: value_str}, 'bpod_start': float,
+        'bpod_end': float} in trial order (bpod_start/bpod_end absent for a trial whose machine
+        never finished; next_vals: the VALs registered after this trial's *LICK_TIMES_OUT, i.e. the
+        next trial's pre-RUN values -- see LICK_OUT_SUFFIX and attempt_vals()). """
     state = _new_parse_state()
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         for row in csv.reader(f, delimiter=';'):
@@ -138,7 +160,7 @@ def parse_session_csv(path):
 
 def _new_parse_state():
     return {'info': {}, 'session_vals': {}, 'trials': [], 'current': None, 'open': False,
-            'pending': [], 'lick_events': DEFAULT_LICK_EVENTS}
+            'pending': [], 'lick_events': DEFAULT_LICK_EVENTS, 'after_lick_out': False}
 
 
 def _consume_row(state, row):
@@ -157,8 +179,9 @@ def _consume_row(state, row):
             current['bpod_start'] = _parse_float(row[2])
             current['bpod_end'] = _parse_float(row[3])
     elif row_type == 'TRIAL':
-        state['current'] = {'states': {}, 'events': {}, 'vals': {},
+        state['current'] = {'states': {}, 'events': {}, 'vals': {}, 'next_vals': {},
                             'lick_events': state['lick_events']}
+        state['after_lick_out'] = False
         state['trials'].append(state['current'])
         state['open'] = True
         for key, value in state['pending']:
@@ -184,6 +207,10 @@ def _consume_row(state, row):
             state['pending'].append((key, value))
         elif current is not None:
             _add_val(current, key, value)
+            if state['after_lick_out'] and not state['open'] and key not in STREAM_KEYS:
+                current['next_vals'][key] = value
+            if key.endswith(LICK_OUT_SUFFIX) and not state['open']:
+                state['after_lick_out'] = True
         elif key in STREAM_KEYS:
             # wheel samples logged before trial 1 belong to the wheel trace (filed under trial 1,
             # where wheel_samples_bpod_time() places them by module time) -- not a session scalar
@@ -652,6 +679,31 @@ def session_end_datetime(info, started_dt, duration_s):
     if started_dt is not None and duration_s is not None:
         return started_dt + datetime.timedelta(seconds=duration_s)
     return None
+
+
+def is_attempt_start(trial):
+    """ True for the first Bpod machine of a trial attempt: every stage's first machine starts in
+    WaitQuiescence (Stage 3/4: the cue machine; Stage 1/2: the only machine). """
+    return 'WaitQuiescence' in trial['states']
+
+
+def attempt_vals(trials, session_vals):
+    """ For each parsed trial (Bpod machine), the ATTEMPT_KEYS VALs of the attempt it belongs to:
+    taken from the previous machine's 'next_vals' at the attempt's first machine (session_vals for
+    the session's first attempt) and shared by every machine of that attempt (Stage 3/4: cue, then
+    choice). Read TRIAL_SIDE, TRIAL_TYPE, CLICK_TIMES_L/R, P_RIGHT_TARGET, E_RIGHT/E_LEFT,
+    QUIESCENCE_SCALE_S... through this, never trial['vals'], which holds the NEXT attempt's.
+    Returns a list of dicts parallel to `trials` (shared between machines: read only). """
+    def _pick(vals):
+        return {k: v for k, v in (vals or {}).items() if k in ATTEMPT_KEYS}
+    out, prev = [], None
+    cur = _pick(session_vals)
+    for trial in trials:
+        if is_attempt_start(trial) and prev is not None:
+            cur = _pick(prev.get('next_vals'))
+        out.append(cur)
+        prev = trial
+    return out
 
 
 def real_trials(trials):

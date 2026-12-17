@@ -339,7 +339,7 @@ class FakeDot(object):
     def set_deg_to_px_gain(self, g): DOT['gains'] = (g, g)
     def set_deg_to_px_gains(self, neg, pos): DOT['gains'] = (neg, pos)
     def set_position_deg(self, p): DOT['visible'] = True
-    def flash_white(self, s): pass
+    def flash_white(self, s): DOT['flashes'] = DOT.get('flashes', 0) + 1
     def close(self): pass
 import dot_display
 if os.environ.get('SOAK_REAL_DOT') != '1':
@@ -465,6 +465,6 @@ evs = set(r[5] for r in ROWS if r[0] == 'EVENT' and len(r) > 5)
 print('PC event names in CSV:', sorted(e for e in evs if e.startswith('PC_') or e.startswith('SoftCode')))
 with open(os.path.join(SESS, 'soak_machines.json'), 'w') as _f:   # per-machine states/HiFi STOPs
     json.dump(STATS['machines'], _f)
-print('DOT gains (neg, pos):', DOT.get('gains'))
+print('DOT gains (neg, pos):', DOT.get('gains'), ' white flashes:', DOT.get('flashes', 0))
 print('SOAK_FOLDER', SESS)
 if FAKE_STATE: print('SAVED recent_directions:', ''.join(FAKE_STATE[-1].d.get('recent_directions') or []))
