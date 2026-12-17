@@ -793,7 +793,7 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     in the rotary stream) and 10° abort events in `DotOn`. A turn after the dot is the choice and
     is never punished (the dot is the go cue; a 150ms early-turn guard was removed the same day,
     per instruction). Every turn before the dot costs 7s, re-offers the side, and flashes the
-    stimulus screen white for 0.5s inside those 7s (no LED; SoftCode 4). Errors stay dark.
+    stimulus screen white for 0.1s (0.5s until 2026-12-17) inside those 7s (no LED; SoftCode 4). Errors stay dark.
   - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
     steps back.
   - `STAGE3_RULES='2026-12-17'`: a response timeout counts in the Hu debiaser as an error on its

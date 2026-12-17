@@ -367,7 +367,7 @@ VAR_PUNISH_FLASH = False             # Stage 3 has no punishment flash since 202
 # SoftCode, so the screen flash can't fire on an error; it is also the abort's outcome marker for
 # the next trial's audio upload. The flash is inside the abort's VAR_INCORRECT_ITI_S, not added.
 SOFTCODE_ABORT_FLASH = 4
-VAR_ABORT_FLASH_S = 0.5
+VAR_ABORT_FLASH_S = 0.1   # 0.5 until 2026-12-17 (per instruction)
 ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]
 PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
 PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]

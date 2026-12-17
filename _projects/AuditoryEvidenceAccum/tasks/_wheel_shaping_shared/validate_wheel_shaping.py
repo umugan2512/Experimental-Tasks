@@ -1989,7 +1989,7 @@ abort_checks = {}
 for _st in (3, 4):
     _src = stage_source(_st)
     _abort_iti = _re25.search(r"state_name='AbortITI',\s*state_timer=(\w+)", _src)
-    # Stage 3 since 2026-12-16: a 0.5s white-screen flash (AbortPunish) inside the 7s, so AbortITI
+    # Stage 3 since 2026-12-16: a white-screen flash (0.1s since 12-17) (AbortPunish) inside the 7s, so AbortITI
     # is the remainder; the abort still costs VAR_INCORRECT_ITI_S in total.
     _iti_name = 'abort_iti_after_flash_s' if _st == 3 else 'abort_timeout_this_trial'
     abort_checks[_st] = ('VAR_ABORT_TIMEOUT' not in _src
@@ -2695,12 +2695,12 @@ print("  wiring: DotOn -> MovedBeforeDot on PC_NotStill and 10deg aborts, no ear
       "(WheelDotPeriod = the 5s choice window), PrematureITI, ABORT_EPOCH 'jitter'; Stage 4 untouched: "
       "{0}".format(wiring39_ok))
 
-# Aborts (turns before the dot) flash the stimulus screen white -- no LED -- for 0.5s inside the 7s;
+# Aborts (turns before the dot) flash the stimulus screen white -- no LED -- for 0.1s (0.5s until 2026-12-17) inside the 7s;
 # errors don't flash. Its own SoftCode (4), which is what the render loop flashes on.
 _ap = _re25.search(r"state_name='AbortPunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
 _pp = _re25.search(r"state_name='PrematurePunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
 _ep = _re25.search(r"state_name='ErrorPunish',\s*state_timer=(\w+),.*?output_actions=(\w+)\)", _src39_3, _re25.S)
-flash39_ok = (stage_var(3, 'VAR_ABORT_FLASH_S') == 0.5 and stage_var(3, 'SOFTCODE_ABORT_FLASH') == 4
+flash39_ok = (stage_var(3, 'VAR_ABORT_FLASH_S') == 0.1 and stage_var(3, 'SOFTCODE_ABORT_FLASH') == 4
               and "ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]" in _src39_3
               and _ap is not None and _ap.groups() == ('VAR_ABORT_FLASH_S', 'ABORT_PUNISH_OUTPUTS')
               and _pp is not None and _pp.groups() == ('VAR_ABORT_FLASH_S', 'ABORT_PUNISH_OUTPUTS')
@@ -2709,7 +2709,7 @@ flash39_ok = (stage_var(3, 'VAR_ABORT_FLASH_S') == 0.5 and stage_var(3, 'SOFTCOD
               and 'punish_softcode=SOFTCODE_ABORT_FLASH' in _src39_3
               and 'punish_flash_s=VAR_ABORT_FLASH_S' in _src39_3
               and "state_timer=abort_iti_after_flash_s" in _src39_3)
-print("  aborts: 0.5s white screen (SoftCode 4, no LED) inside the 7s, errors dark: {0}".format(flash39_ok))
+print("  aborts: 0.1s white screen (SoftCode 4, no LED) inside the 7s, errors dark: {0}".format(flash39_ok))
 
 section39_pass = (jitter_ok and nodelay_ok and gate_ok and advance_ok and nostepback_ok and recount_ok
                   and train_ok and travel_ok and wiring39_ok and flash39_ok)

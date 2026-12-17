@@ -255,9 +255,9 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
   accuracy. `PREMATURE_TYPE` = `cue` / `jitter` (wheel aborts, also `ABORT_EPOCH`) / `pre_dot`.
 - **Stage 3 aborts flash the stimulus screen white again** (since 2026-12-16, per instruction;
   white monitor only, no LED): every turn before the dot (`WheelAbort` in the cue/jitter,
-  `MovedBeforeDot`). `AbortPunish`/`PrematurePunish` last `VAR_ABORT_FLASH_S` = 0.5s and send
+  `MovedBeforeDot`). `AbortPunish`/`PrematurePunish` last `VAR_ABORT_FLASH_S` = 0.1s (0.5s until 2026-12-17, per instruction) and send
   SoftCode 4 (`SOFTCODE_ABORT_FLASH`; the render loop's `flash_white()` and the next trial's audio
-  marker), then `AbortITI`/`PrematureITI` run the remaining 6.5s, so an abort still costs 7.0s
+  marker), then `AbortITI`/`PrematureITI` run the remaining 6.9s, so an abort still costs 7.0s
   (`ABORT_ITI_S` = 7.0, session VAL `ABORT_FLASH_S`). Wrong choices stay dark (`ErrorPunish` 0s,
   SoftCode 3). A turn after the dot is never punished as premature: the dot is the go cue. Until then `MovedBeforeDot` cost the 1.5s ITI and
   wasn't repeated, and a turn that started before the dot could be rewarded (38% of UM001's
