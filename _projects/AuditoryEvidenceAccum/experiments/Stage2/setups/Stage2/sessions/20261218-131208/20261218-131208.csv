@@ -1,0 +1,66 @@
+__UUID4__;3a57691d-aace-42cc-bb1a-fe51d6fd906a
+__CREATED-ON__;2026-12-18 13:12:27.335924
+__DEF-URL__;http://pybpod-api.readthedocs.org
+__DEF-TEXT__;This file contains data recorded during a session from the PyBpod system
+__SOFTWARE__;PyBpod API v1.8.2
+__HAS-HEADER__
+TYPE;PC-TIME;BPOD-INITIAL-TIME;BPOD-FINAL-TIME;MSG;+INFO
+INFO;2026-12-18 13:12:27.335924;;;SERIAL-PORT;COM20
+INFO;2026-12-18 13:12:27.335924;;;PROTOCOL-NAME;stage2_threshold_staircase
+INFO;2026-12-18 13:12:27.335924;;;CREATOR-NAME;["UM", "a1087be1-8ef4-43a8-895b-b81b3d17796f", "local"]
+INFO;2026-12-18 13:12:27.335924;;;PROJECT-NAME;AuditoryEvidenceAccum
+INFO;2026-12-18 13:12:27.335924;;;EXPERIMENT-NAME;Stage2
+INFO;2026-12-18 13:12:27.335924;;;BOARD-NAME;TrainingBox5
+INFO;2026-12-18 13:12:27.335924;;;SETUP-NAME;Stage2
+INFO;2026-12-18 13:12:27.335924;;;BPOD-GUI-VERSION;
+INFO;2026-12-18 13:12:27.335924;;;NET-PORT;36000
+INFO;2026-12-18 13:12:27.335924;;;SUBJECT-NAME;['UM003', '6421a091-5483-4da5-a6d2-da285f2c3cee']
+stderr;2026-12-18 13:12:27.351548;;|Traceback (most recent call last):
+|;;
+stderr;2026-12-18 13:12:27.351548;;|  File "C:\Ugurcan\Experimental-Tasks\_projects\AuditoryEvidenceAccum\tasks\stage2_threshold_staircase\stage2_threshold_staircase.py", line 334, in <module>
+|;;
+stderr;2026-12-18 13:12:27.351548;;    ;;
+stderr;2026-12-18 13:12:27.351548;;my_bpod = Bpod();;
+stderr;2026-12-18 13:12:27.351548;;|
+|;;
+stderr;2026-12-18 13:12:27.351548;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\bpod\bpod_io.py", line 27, in __init__
+|;;
+stderr;2026-12-18 13:12:27.351548;;    ;;
+stderr;2026-12-18 13:12:27.351548;;super(BpodIO, self).__init__(serial_port, sync_channel, sync_mode);;
+stderr;2026-12-18 13:12:27.351548;;|
+|;;
+stderr;2026-12-18 13:12:27.351548;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\bpod\bpod_com_protocol.py", line 43, in __init__
+|;;
+stderr;2026-12-18 13:12:27.367175;;    ;;
+stderr;2026-12-18 13:12:27.367175;;self.open();;
+stderr;2026-12-18 13:12:27.367175;;|
+|;;
+stderr;2026-12-18 13:12:27.367175;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\bpod\bpod_com_protocol.py", line 46, in open
+|;;
+stderr;2026-12-18 13:12:27.367175;;    ;;
+stderr;2026-12-18 13:12:27.367175;;super(BpodCOMProtocol, self).open();;
+stderr;2026-12-18 13:12:27.367175;;|
+|;;
+stderr;2026-12-18 13:12:27.367175;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\bpod\bpod_base.py", line 136, in open
+|;;
+stderr;2026-12-18 13:12:27.382801;;    ;;
+stderr;2026-12-18 13:12:27.382801;;if not self._bpodcom_handshake():;;
+stderr;2026-12-18 13:12:27.382801;;|
+|;;
+stderr;2026-12-18 13:12:27.382801;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\bpod\bpod_com_protocol.py", line 127, in _bpodcom_handshake
+|;;
+stderr;2026-12-18 13:12:27.382801;;    ;;
+stderr;2026-12-18 13:12:27.382801;;response = self._arcom.read_char()  # Receive response;;
+stderr;2026-12-18 13:12:27.382801;;|
+|;;
+stderr;2026-12-18 13:12:27.382801;;|  File "c:\ugurcan\experimental-tasks\pybpod\base\pybpod-api\pybpodapi\com\arcom.py", line 137, in read_char
+|;;
+stderr;2026-12-18 13:12:27.382801;;    ;;
+stderr;2026-12-18 13:12:27.382801;;return message_bytes.decode("utf-8");;
+stderr;2026-12-18 13:12:27.382801;;|
+|;;
+stderr;2026-12-18 13:12:27.382801;;UnicodeDecodeError;;
+stderr;2026-12-18 13:12:27.382801;;: ;;
+stderr;2026-12-18 13:12:27.382801;;'utf-8' codec can't decode byte 0xde in position 0: unexpected end of data;;
+stderr;2026-12-18 13:12:27.382801;;|
+|;;
