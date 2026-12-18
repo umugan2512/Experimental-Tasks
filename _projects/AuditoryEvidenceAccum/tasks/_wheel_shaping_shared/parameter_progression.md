@@ -35,7 +35,7 @@ fixed windows — see "Punishment and error/abort ITIs" below.)
 |---|---|---|
 | 1 | Fixed `0.5s`. | Never changes. |
 | 2 | Fixed for the whole session. | Grows once per qualifying session (≥100 rewarded trials; same-day and Stopped sessions count too): `+0.3s` since 2026-12-04 (per instruction; `+0.1s` before), ceiling `1.5s`. |
-| 3 / 4 | **Fixed `VAR_ITI_S = 1.5s`** (Stage 2's final value), error ITI fixed `7.0s` (since 2026-11-19 in Stage 3, 2026-12-04 in Stage 4; `4.0s` from 2026-11-11, spec A2). The Stage 3/4 staircase (1.5 → 3.0s on correct streaks) is gone: it cut the reward rate for good performance and shrank the error/correct contrast from 2.7× toward 1.33× while direction was being learned. | Read only: a saved `iti_s` above 1.5s (from that ramp) is registered as `ITI_RESET_FROM_S`. Stages 3-4 never write `iti_s` or its streak counters (Stage 1/2 own them). |
+| 3 / 4 | **Fixed `VAR_ITI_S = 1.5s`** (Stage 2's final value), error ITI fixed `7.0s` -- and since 2026-12-18 a response timeout gets the error ITI too (`NoResponse` → `IncorrectITI`, VAL `NO_RESPONSE_ITI_S`; it was the 1.5s `ITI`), per instruction, so waiting out the response window is as costly as a wrong turn (since 2026-11-19 in Stage 3, 2026-12-04 in Stage 4; `4.0s` from 2026-11-11, spec A2). The Stage 3/4 staircase (1.5 → 3.0s on correct streaks) is gone: it cut the reward rate for good performance and shrank the error/correct contrast from 2.7× toward 1.33× while direction was being learned. | Read only: a saved `iti_s` above 1.5s (from that ramp) is registered as `ITI_RESET_FROM_S`. Stages 3-4 never write `iti_s` or its streak counters (Stage 1/2 own them). |
 
 The correct-trial ITI starts at the first lick: `Consumption` ends on the first `Port1In` or after
 3.0s. Harmless for training, but ITI-locked analyses must use the logged state times.
@@ -210,9 +210,9 @@ Whichever comes first ends the session (`SESSION_END_REASON` in brackets):
 | Stop | Value |
 |---|---|
 | Time (`cap_90min`, a label from before the cap was cut) | 45 min, shortened by an interrupted bout earlier the same hour |
-| No trial started (`no_initiation_3min`) | 3 min |
+| No trial started (`no_initiation_5min`; `no_initiation_3min` until 2026-12-18) | 5 min (3 min until 2026-12-18, per instruction). VAL `NO_INIT_TIMEOUT_S`. |
 | Aborts in a row (`consecutive_aborts`) | 20. In Stage 3 since 2026-12-16 every premature trial counts (cue/jitter abort, `pre_dot`); anything else resets it. |
-| Response timeouts (`consecutive_no_responses`, since 2026-11-18) | 10, with no correct or wrong choice between them. Aborts in between neither count nor reset. |
+| No choice (`no_choice_5min`, since 2026-12-18) | 5 min since the last correct or wrong choice; timeouts and aborts don't reset it. VAL `NO_CHOICE_TIMEOUT_S`. From 2026-11-18 to 12-17 this was `consecutive_no_responses`: 10 timeouts with no choice between them (aborts neither counted nor reset). Changed per instruction together with the timeout ITI below: at 12 s per timeout, 10 of them were only ~2 min. |
 | Sub-chance accuracy (`subchance_accuracy`) | 3 consecutive 20-trial main blocks below 50% |
 | Trials (`max_trials`) | 1000 |
 

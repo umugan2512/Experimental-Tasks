@@ -797,7 +797,11 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
     steps back.
   - `STAGE3_RULES='2026-12-17'`: a response timeout counts in the Hu debiaser as an error on its
-    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
+    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial.
+  - `STAGE3_RULES='2026-12-18'` (Stages 3 and 4): a timeout costs the error ITI (`NoResponse` →
+    `IncorrectITI`, 7.0s; was the 1.5s `ITI`), and the disengagement stops are 5 min: no choice
+    (`no_choice_5min`, replaces 10 timeouts in a row) and no trial started (`no_initiation_5min`,
+    was 3 min). Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
     machines.
   - Wheel turns are always shown as ±180° (per instruction): the stillness check only folds each
     sample step into ±180° and reports a movement size; nothing is unwrapped for display.
@@ -855,7 +859,8 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     as the stage scripts' rewarded event) and its outcome. The dashboard canvas now keeps the
     figure's full height and scrolls (`_embed_plots_canvas`); squeezed to the window height, the
     checklist rows ran into each other.
-  - **Stages 3-5 stop after 10 response timeouts with no choice between them** (2026-11-18,
+  - **(Until 2026-12-18; now 5 min with no choice, `no_choice_5min`.)** Stages 3-5 stopped after
+  10 response timeouts with no choice between them (2026-11-18,
     `VAR_CONSECUTIVE_NO_RESPONSE_LIMIT`, `SESSION_END_REASON=consecutive_no_responses`). Aborts
     in between neither count nor reset: UM001's first Stage 3 session mixed timeouts with
     aborts once it disengaged, so a strict "in a row" never fired. All stops are listed in

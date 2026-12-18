@@ -153,7 +153,9 @@ _OUTCOME4_COLORS = {'correct': 'tab:green', 'incorrect': 'tab:red', 'no_response
 # either task script (this module has no dependency on either), so kept as its own constant; if
 # that VAR_ is ever retuned, update this one too.
 _ENGAGEMENT_ABORT_LIMIT_DISPLAY = 20
-_ENGAGEMENT_NO_RESPONSE_LIMIT_DISPLAY = 10   # VAR_CONSECUTIVE_NO_RESPONSE_LIMIT, same caveat
+_ENGAGEMENT_NO_CHOICE_S_DISPLAY = 300   # VAR_NO_CHOICE_TIMEOUT_S, same caveat (2026-12-18; was 10
+                                        # timeouts in a row)
+_ENGAGEMENT_NO_INIT_S_DISPLAY = 300     # VAR_NO_INIT_TIMEOUT_S (180 until 2026-12-18)
 
 # Stage 3-5 click raster. The correct turn is AWAY from the click side on this rig: clicks on R
 # are rewarded by the negative rotary crossing, clicks on L by the positive one (REWARDED_EVENT in
@@ -268,7 +270,8 @@ class WheelShapingPlots(object):
         self._click_rows = deque(maxlen=CLICK_RASTER_ROWS)
         self._e_series = []              # (trial, e_right, e_left), Hu debiaser (Stage 3-5)
         self._consecutive_aborts = 0
-        self._consecutive_no_responses = 0   # aborts in between neither count nor reset
+        self._last_choice_time_s = None      # wall time of the last L/R choice (timeouts/aborts don't
+        self._time_since_last_choice_s = None   # reset it), as the task's VAR_NO_CHOICE_TIMEOUT_S
         self._last_trial_time_s = None
         self._time_since_last_trial_s = None
         self._cur_in_trial_threshold_deg = self._session_status.get('in_trial_threshold_deg')
@@ -494,10 +497,6 @@ class WheelShapingPlots(object):
                 self._consecutive_aborts += 1
             else:
                 self._consecutive_aborts = 0
-            if outcome == 'NoResponse':
-                self._consecutive_no_responses += 1
-            elif outcome in ('Reward', 'NoReward'):
-                self._consecutive_no_responses = 0
 
             outcome4_key = {'Reward': 'correct', 'NoReward': 'incorrect',
                              'NoResponse': 'no_response', 'Abort': 'abort'}.get(outcome)
@@ -564,6 +563,9 @@ class WheelShapingPlots(object):
             if self._last_trial_time_s is not None:
                 self._time_since_last_trial_s = now - self._last_trial_time_s
             self._last_trial_time_s = now
+            if outcome in ('Reward', 'NoReward') or self._last_choice_time_s is None:
+                self._last_choice_time_s = now
+            self._time_since_last_choice_s = now - self._last_choice_time_s
 
         self._redraw()
 
@@ -823,12 +825,14 @@ class WheelShapingPlots(object):
         check('premature in a row' if self._stage == 3 else 'consecutive aborts', self._consecutive_aborts,
               '< {0}'.format(_ENGAGEMENT_ABORT_LIMIT_DISPLAY),
               self._consecutive_aborts < _ENGAGEMENT_ABORT_LIMIT_DISPLAY)
-        check('no-responses in a row', self._consecutive_no_responses,
-              '< {0}'.format(_ENGAGEMENT_NO_RESPONSE_LIMIT_DISPLAY),
-              self._consecutive_no_responses < _ENGAGEMENT_NO_RESPONSE_LIMIT_DISPLAY)
+        choice_gap_s = self._time_since_last_choice_s
+        check('since last choice', '-' if choice_gap_s is None else '{0:.0f}s'.format(choice_gap_s),
+              '< {0}s'.format(_ENGAGEMENT_NO_CHOICE_S_DISPLAY),
+              None if choice_gap_s is None else choice_gap_s < _ENGAGEMENT_NO_CHOICE_S_DISPLAY)
         gap_s = self._time_since_last_trial_s
-        check('since last trial', '-' if gap_s is None else '{0:.0f}s'.format(gap_s), '< 180s',
-              None if gap_s is None else gap_s < 180)
+        check('since last trial', '-' if gap_s is None else '{0:.0f}s'.format(gap_s),
+              '< {0}s'.format(_ENGAGEMENT_NO_INIT_S_DISPLAY),
+              None if gap_s is None else gap_s < _ENGAGEMENT_NO_INIT_S_DISPLAY)
         return rows[:split], rows[split:]
 
     _CHECKLIST_MAX_FONT = 8.5

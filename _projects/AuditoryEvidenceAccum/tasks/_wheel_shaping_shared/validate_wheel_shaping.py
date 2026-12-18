@@ -3026,6 +3026,46 @@ section41_pass = attempt41_ok and real41_ok and feeder41_ok and entry41_ok and f
 print("Section 41 result: {0}".format("PASS" if section41_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
+print()
+print("=" * 100)
+print("SECTION 42: a timeout costs the error ITI; disengagement stops at 5 min (2026-12-18)")
+print("=" * 100)
+checks42 = {}
+for _st in (3, 4):
+    _src42 = stage_source(_st)
+    _nr = _re25.search(r"state_name='NoResponse',.*?state_change_conditions=\{Bpod\.Events\.Tup: '(\w+)'\}",
+                       _src42, _re25.S)
+    _no_init = _re25.search(r'^VAR_NO_INIT_TIMEOUT_S\s*=\s*([0-9 *]+?)\s*#', _src42, _re25.M)
+    _no_choice = _re25.search(r'^VAR_NO_CHOICE_TIMEOUT_S\s*=\s*([0-9 *]+?)\s*#', _src42, _re25.M)
+    checks42[_st] = (
+        _nr is not None and _nr.group(1) == 'IncorrectITI'
+        and "register_value('NO_RESPONSE_ITI_S', VAR_INCORRECT_ITI_S)" in _src42
+        and _no_init is not None and eval(_no_init.group(1)) == 300
+        and _no_choice is not None and eval(_no_choice.group(1)) == 300
+        and "session_end_reason = 'no_initiation_5min'" in _src42
+        and "if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:" in _src42
+        and "session_end_reason = 'no_choice_5min'" in _src42
+        # only a real choice resets the timer
+        and _re25.search(r"if outcome in \('Reward', 'NoReward'\):[^\n]*\n\s*last_choice_time = "
+                         r"host_clock\.now\(\)", _src42) is not None
+        and _src42.count('last_choice_time = ') == 2
+        and 'consecutive_no_responses' not in _src42
+        and "register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)" in _src42)
+    print("  Stage {0}: NoResponse -> IncorrectITI, stops at 5 min no choice / no trial: {1}".format(
+        _st, checks42[_st]))
+_s3src42 = stage_source(3)
+rules42_ok = "STAGE3_RULES = '2026-12-18'" in _s3src42
+print("  STAGE3_RULES = '2026-12-18': {0}".format(rules42_ok))
+# dashboard checklist limits (display constants mirroring the stage VARs)
+import wheel_shaping_plots as _wsp42
+dash42_ok = (_wsp42._ENGAGEMENT_NO_CHOICE_S_DISPLAY == 300
+             and _wsp42._ENGAGEMENT_NO_INIT_S_DISPLAY == 300
+             and not hasattr(_wsp42, '_ENGAGEMENT_NO_RESPONSE_LIMIT_DISPLAY'))
+print("  dashboard checklist limits 300s/300s: {0}".format(dash42_ok))
+section42_pass = checks42[3] and checks42[4] and rules42_ok and dash42_ok
+print("Section 42 result: {0}".format("PASS" if section42_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
 
 print()
 print("=" * 100)
@@ -3053,6 +3093,7 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section38_pass and
                  section39_pass and
                  section40_pass and
-                 section41_pass)
+                 section41_pass and
+                 section42_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)

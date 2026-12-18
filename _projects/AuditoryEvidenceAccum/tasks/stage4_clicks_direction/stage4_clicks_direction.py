@@ -303,10 +303,12 @@ VAR_SESSION_CAP_S = 45 * 60          # 45-minute cap, per explicit instruction (
 _, VAR_SESSION_CAP_S = session_csv_parser.compute_remaining_quota(
     os.path.dirname(os.path.abspath(os.getcwd())), os.path.basename(os.path.abspath(os.getcwd())),
     os.path.splitext(os.path.basename(__file__))[0], VAR_SUBJECT_ID, full_cap_s=VAR_SESSION_CAP_S)
-VAR_NO_INIT_TIMEOUT_S = 3 * 60       # ...or 3 continuous minutes with no trial initiated
+VAR_NO_INIT_TIMEOUT_S = 5 * 60       # ...or 5 continuous minutes with no trial initiated (3 min
+                                     # until 2026-12-18, per instruction)
 VAR_CONSECUTIVE_ABORT_LIMIT = 20     # ...or 20 consecutive aborts
-VAR_CONSECUTIVE_NO_RESPONSE_LIMIT = 10   # ...or 10 response timeouts with no choice between
-                                         # them (aborts in between neither count nor reset)
+VAR_NO_CHOICE_TIMEOUT_S = 5 * 60     # ...or 5 minutes since the last L/R choice: timeouts and
+                                     # aborts don't reset it (2026-12-18, per instruction; until
+                                     # then 10 timeouts with no choice between them)
 VAR_SUBCHANCE_BLOCK_SIZE = 20        # ...or sub-chance accuracy across 3 consecutive 20-trial
 VAR_SUBCHANCE_BLOCKS = 3             # blocks at the easiest level (every Stage-4 trial, here)
 
@@ -455,6 +457,11 @@ my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
+# A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
+# NoResponse state goes to IncorrectITI.
+my_bpod.register_value('NO_RESPONSE_ITI_S', VAR_INCORRECT_ITI_S)
+my_bpod.register_value('NO_INIT_TIMEOUT_S', VAR_NO_INIT_TIMEOUT_S)
+my_bpod.register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
 if ITI_RESET_FROM_S is not None:
@@ -542,7 +549,7 @@ session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVAN
 total_attempts = 0              # every trial attempt (warmup+main+repeat), feeds abort_rate
 total_aborts = 0
 consecutive_aborts = 0
-consecutive_no_responses = 0
+last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
 main_trial_correct = []         # bools, MAIN trials only -- feeds accuracy_aos + sub-chance check
 warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WARMUP_EXIT_ACCURACY,
                               VAR_WARMUP_EXIT_MAX_BIAS)
@@ -596,13 +603,13 @@ while True:
         session_end_reason = 'cap_45min'
         break
     if now - last_initiation_time >= VAR_NO_INIT_TIMEOUT_S:
-        session_end_reason = 'no_initiation_3min'
+        session_end_reason = 'no_initiation_5min'
         break
     if consecutive_aborts >= VAR_CONSECUTIVE_ABORT_LIMIT:
         session_end_reason = 'consecutive_aborts'
         break
-    if consecutive_no_responses >= VAR_CONSECUTIVE_NO_RESPONSE_LIMIT:
-        session_end_reason = 'consecutive_no_responses'
+    if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:
+        session_end_reason = 'no_choice_5min'
         break
     if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
         recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
@@ -865,7 +872,8 @@ while True:
         sma.add_state(
             state_name='NoResponse',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            # as costly as an error since 2026-12-18 (per instruction): 'ITI' (1.5s) before
+            state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
             output_actions=[])
 
         sma.add_state(
@@ -1084,10 +1092,8 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
-        if outcome == 'NoResponse':
-            consecutive_no_responses += 1
-        elif outcome in ('Reward', 'NoReward'):
-            consecutive_no_responses = 0
+        if outcome in ('Reward', 'NoReward'):   # a real L/R choice; timeouts/aborts don't count
+            last_choice_time = host_clock.now()
 
         # Response staircase: "success" = cleared the threshold at all (a genuine response, correct
         # or incorrect) -- same convention as Stage 2 and the former Stage 5, not gated on
