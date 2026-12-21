@@ -1991,12 +1991,13 @@ for _st in (3, 4):
     _abort_iti = _re25.search(r"state_name='AbortITI',\s*state_timer=(\w+)", _src)
     # Stage 3 since 2026-12-16: a white-screen flash (0.1s since 12-17) (AbortPunish) inside the 7s, so AbortITI
     # is the remainder; the abort still costs VAR_INCORRECT_ITI_S in total.
-    _iti_name = 'abort_iti_after_flash_s' if _st == 3 else 'abort_timeout_this_trial'
+    # Stage 4 the same since 2026-12-18 (premature handling ported from Stage 3).
+    _iti_name = 'abort_iti_after_flash_s'
     abort_checks[_st] = ('VAR_ABORT_TIMEOUT' not in _src
                          and 'abort_timeout_this_trial = VAR_INCORRECT_ITI_S' in _src
                          and _abort_iti is not None and _abort_iti.group(1) == _iti_name
-                         and (_st != 3 or 'abort_iti_after_flash_s = abort_timeout_this_trial - '
-                                          'VAR_ABORT_FLASH_S' in _src)
+                         and 'abort_iti_after_flash_s = abort_timeout_this_trial - '
+                             'VAR_ABORT_FLASH_S' in _src
                          and "runner.register('ABORT_ITI_S', abort_timeout_this_trial)" in _src)
 print("  Stages 3-4: AbortITI lasts VAR_INCORRECT_ITI_S, no VAR_ABORT_TIMEOUT_* left, ABORT_ITI_S "
       "registered: {0}".format(abort_checks))
@@ -2037,8 +2038,10 @@ print("Section 28: A6: initial cue 0.35s, and every trial's cue window has a cli
 print("=" * 100)
 
 import click_train_v2 as _ct28
-cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(4))
-print("  Stage 3/4 cue is fixed at 0.35s: {0}".format(cue_ok))
+# Stage 4's own fixed cue is 0.5s since 2026-12-18 (D8); Stage 3 keeps CUE_DURATION_S = 0.35s.
+cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(3)
+          and _re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', stage_source(4), _re25.M) is not None)
+print("  Stage 3 cue fixed at 0.35s, Stage 4's at 0.50s: {0}".format(cue_ok))
 _rng28 = np.random.RandomState(28)
 _n, _resampled, _empty = 20000, 0, 0
 for _ in range(_n):
@@ -2077,8 +2080,13 @@ print("=" * 100)
 cue_fixed = {}
 for _st in (3, 4):
     _src = stage_source(_st)
-    cue_fixed[_st] = ('VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in _src
-                      and 'stim_duration_staircase' not in _src and "state.set('stim_duration_s'" not in _src
+    # Stage 4: its own fixed 0.50s (2026-12-18), saved at session end so 0.35 -> 0.50 logs once.
+    cue_fixed[_st] = (('VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in _src
+                       and "state.set('stim_duration_s'" not in _src) if _st == 3 else
+                      (_re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', _src, _re25.M) is not None
+                       and "state.set('stim_duration_s', VAR_STIM_DURATION_S)" in _src
+                       and "register_value('STIM_DURATION_CHANGED_FROM_S'" in _src))
+    cue_fixed[_st] = (cue_fixed[_st] and 'stim_duration_staircase' not in _src
                       and ('CLICK_START_OFFSET_S + stim_duration_this_trial' in _src
                            or 'CLICK_START_OFFSET_S + VAR_STIM_DURATION_S' in _src))
 for _st in (3, 4):
@@ -2602,10 +2610,10 @@ jitter_ok = (_jmin == 0.05 and _jmax == 0.25 and _draws.min() >= 0.05 and _draws
 print("  1. jitter U({0}, {1})s, flat over 10 bins (min/max bin {2}/{3} of {4:.0f}), timer = jitter - "
       "0.043s paint lag: {5}".format(_jmin, _jmax, _hist.min(), _hist.max(), _hist.mean(), jitter_ok))
 
-# 2. No delay in Stage 3; Stage 4 keeps it.
+# 2. No delay in Stage 3, nor in Stage 4 since 2026-12-18 (D1).
 nodelay_ok = ("state_name='DelayPeriod'" not in _src39_3 and 'VAR_DELAY_DURATION_' not in _src39_3
-              and "state_name='DelayPeriod'" in _src39_4 and 'VAR_DELAY_DURATION_MIN_S' in _src39_4)
-print("  2. Stage 3 has no DelayPeriod / VAR_DELAY_DURATION_*, Stage 4 still has both: {0}".format(nodelay_ok))
+              and "state_name='DelayPeriod'" not in _src39_4 and 'VAR_DELAY_DURATION_' not in _src39_4)
+print("  2. Stages 3 and 4 have no DelayPeriod / VAR_DELAY_DURATION_*: {0}".format(nodelay_ok))
 
 # 3. The gate fails on each condition alone; 2 consecutive qualifying sessions at the last step.
 gate_ok = (_s39.session_qualifies(100, 0.29, True)
@@ -3112,6 +3120,51 @@ checks43['startup_checks'] = (_bpod43 > 0 and all(0 < i < _bpod43 for i in _star
                               and _s4src43.count('sys.exit(1)') >= 2)
 print("  D4/D7: threshold < 0.50 / 20deg and an active right-turn override stop Stage 4 before "
       "Bpod: {0}".format(checks43['startup_checks']))
+# D1/D8/D6/D2 and the premature port, from the Stage 4 source
+_dotoff = _re25.search(r"state_name='DotOn',.*?state_change_conditions=\{(.*?)\}", _s4src43, _re25.S)
+checks43['stage4_timing'] = (
+    "state_name='DelayPeriod'" not in _s4src43 and 'VAR_DELAY_DURATION' not in _s4src43
+    and _re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', _s4src43, _re25.M) is not None
+    and abs(staircase.CUE_DURATION_S - 0.35) < 1e-12
+    and _re25.search(r'^VAR_DOT_ONSET_JITTER_MIN_S = 0\.05\b', _s4src43, _re25.M) is not None
+    and _re25.search(r'^VAR_DOT_ONSET_JITTER_MAX_S = 0\.25\b', _s4src43, _re25.M) is not None
+    and 'dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)' in _s4src43
+    and "Bpod.Events.Tup: 'DotOnsetDelay'" in _s4src43
+    and "STAGE4_RULES = '2026-12-18'" in _s4src43
+    and "register_value('STAGE4_RULES', STAGE4_RULES)" in _s4src43
+    and 'stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)' in _s4src43
+    and 'step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S' in _s4src43)
+print("  D1/D8/D6: no DelayPeriod, 0.5s cue (Stage 3 keeps 0.35), jitter U(0.05,0.25)-paint lag, "
+      "STAGE4_RULES, timeouts in the debiaser: {0}".format(checks43['stage4_timing']))
+checks43['stage4_premature'] = (
+    _dotoff is not None and all(k in _dotoff.group(1) for k in (
+        "PC_EVENT_NOT_STILL: 'MovedBeforeDot'", "wheel_abort_event_neg: 'MovedBeforeDot'",
+        "wheel_abort_event_pos: 'MovedBeforeDot'"))
+    and _re25.search(r"state_name='MovedBeforeDot',.*?Tup: 'PrematurePunish'", _s4src43, _re25.S) is not None
+    and _re25.search(r"state_name='PrematurePunish',.*?Tup: 'PrematureITI'", _s4src43, _re25.S) is not None
+    and 'still_check_deg=VAR_PRE_DOT_STILL_DEG' in _s4src43
+    and "runner.register('PREMATURE_RATE_MAIN'" in _s4src43
+    and 'accuracy_aos, premature_rate_main, session_trial_count' in _s4src43
+    and 'EarlyTurn' not in _s4src43)
+print("  premature turns as Stage 3 (stillness check, DotOn aborts, PrematurePunish/ITI), gate on "
+      "main-trial premature rate, no early-turn guard: {0}".format(checks43['stage4_premature']))
+# D2: Stage 4's hold climbs 0.25 -> 0.55 in 0.05s steps, never down; Stage 2/3's step unchanged
+_q43 = staircase.QuiescenceStaircase(0.25, ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
+                                     successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
+                                     step_down=False, step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S)
+_q43_seq = []
+for _i in range(120):
+    _q43.record_outcome(_i % 37 != 36)   # a broken hold now and then only restarts the count
+    _q43_seq.append(_q43.current_s)
+_q43_vals = sorted(set(_q43_seq))
+_q2 = staircase.QuiescenceStaircase(0.1)
+for _ in range(20):
+    _q2.record_outcome(True)
+checks43['hold_step'] = (
+    _q43_vals == [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55] and max(_q43_seq) <= 0.55 + 1e-12
+    and all(b >= a for a, b in zip(_q43_seq, _q43_seq[1:])) and abs(_q2.current_s - 0.125) < 1e-9)
+print("  D2: hold 0.25 -> 0.55 in 0.05s steps, never down, never past 0.55; Stage 2/3 step 0.025: "
+      "{0}".format(checks43['hold_step']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 

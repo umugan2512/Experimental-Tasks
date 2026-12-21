@@ -229,6 +229,10 @@ STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION = 0.20    # never reached in Stage 4 (n
 # Stage 4's hold: up to IBL's level, +25ms per 10 clean holds (not 20), and it never steps down.
 STAGE4_QUIESCENCE_CEILING_S = QUIESCENCE_CEILING_S   # 0.55s
 STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP = 10
+STAGE4_QUIESCENCE_STEP_UP_S = 0.05   # since 2026-12-18 (D2; 0.025 before): 0.25 -> 0.55s in 6 steps,
+                                     # at least 60 clean holds. Stage 2/3 keep QUIESCENCE_STEP_UP_S.
+STAGE4_QUIESCENCE_START_S = STAGE234_QUIESCENCE_CEILING_S   # where Stage 4's hold starts for a
+                                     # subject whose hold staircase was never unlocked
 
 # The response threshold's fallback for Stages 3-4 when a subject's state has no
 # 'threshold_fraction' yet (normally Stage 2 has set it): one value for all three (spec B9), Stage
@@ -307,8 +311,9 @@ class QuiescenceStaircase(object):
     Stage 2/3/4: +25ms per 20 consecutive successful initiations (no reset during that trial's
     quiescence hold), -25ms per 5 consecutive resets, floor QUIESCENCE_FLOOR_S, ceiling
     STAGE234_QUIESCENCE_CEILING_S in Stages 2-3. Stage 4 (since 2026-12-04) passes
-    successes_to_step_up=10, step_down=False and ceiling 0.55s (IBL): +25ms per 10 clean holds,
-    and a reset only breaks the streak, never lowers the hold. Same consecutive-counter/
+    successes_to_step_up=10, step_down=False and ceiling 0.55s (IBL): +25ms per 10 clean holds
+    (+50ms since 2026-12-18, step_up_s=STAGE4_QUIESCENCE_STEP_UP_S), and a reset only breaks the
+    streak, never lowers the hold. Same consecutive-counter/
     streak-reset shape as ThresholdStaircase above.
     A trial's actual quiescence duration is drawn fresh each trial by draw_quiescence_hold(current_s)
     -- current_s here is the distribution's scale parameter, not a fixed per-trial duration.
@@ -318,10 +323,12 @@ class QuiescenceStaircase(object):
 
     def __init__(self, current_s, consecutive_successes=0, consecutive_failures=0,
                  ceiling_s=QUIESCENCE_CEILING_S,
-                 successes_to_step_up=QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=True):
+                 successes_to_step_up=QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=True,
+                 step_up_s=QUIESCENCE_STEP_UP_S):
         self.ceiling_s = ceiling_s
         self.successes_to_step_up = successes_to_step_up
         self.step_down = step_down
+        self.step_up_s = step_up_s
         self.current_s = min(current_s, ceiling_s)
         self.consecutive_successes = consecutive_successes
         self.consecutive_failures = consecutive_failures
@@ -333,7 +340,7 @@ class QuiescenceStaircase(object):
             self.consecutive_successes += 1
             self.consecutive_failures = 0
             if self.consecutive_successes >= self.successes_to_step_up:
-                self.current_s = round(min(self.ceiling_s, self.current_s + QUIESCENCE_STEP_UP_S), 6)
+                self.current_s = round(min(self.ceiling_s, self.current_s + self.step_up_s), 6)
                 self.consecutive_successes = 0
         else:
             self.consecutive_failures += 1

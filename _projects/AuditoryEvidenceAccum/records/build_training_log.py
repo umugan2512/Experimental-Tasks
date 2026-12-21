@@ -150,6 +150,7 @@ STATE_KEY_COLUMNS = {
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
     'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
+    'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
 }
 
 

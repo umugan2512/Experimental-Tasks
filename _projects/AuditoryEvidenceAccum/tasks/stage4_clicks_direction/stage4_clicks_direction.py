@@ -6,9 +6,10 @@ association -- was inserted, pushing this and the old Stage 4 each up by one) --
 direction".
 
 Aim: the click-side association -- the first moment clicks and direction both appear together.
-0.35s Poisson clicks at gamma=+-1.0 (all clicks on the CLICK side, i.e. click_train_v2's 'AOS'
-grid entry) -> a short fixed 100-200ms cue-to-go delay (Tag A) -> dot (centred, appears after a
-further J1 jitter) -> turn AWAY FROM the click side for reward (ITI 1.5s), toward it for no reward
+Since 2026-12-18 (STAGE4_RULES): hold -> 0.5s Poisson clicks at gamma=+-1.0 (all clicks on the
+CLICK side, i.e. click_train_v2's 'AOS' grid entry; clicks only during the cue) -> dot jitter
+U(0.05, 0.25)s (no cue-to-go delay any more) -> dot, 0.55-0.75s after sound onset -> turn AWAY FROM
+the click side for reward (ITI 1.5s), toward it for no reward
 (error ITI 7.0s, no LED/screen flash -- the same error conditions as Stage 3 since 2026-12-04) --
 confirmed on real hardware that this rig's rotary encoder requires the OPPOSITE turn direction from
 the click side, not the same one; see the rewarded_event/unrewarded_event assignment below for the
@@ -17,13 +18,14 @@ actual mapping.
 The former Stage 5 ("resume staircases") was merged into this stage on 2026-12-04 (per instruction). Both of
 its staircases run here, every session, at the same time:
   - response threshold (staircase.ThresholdStaircase, the same class and persisted keys as Stage 2):
-    +10% of final per 20 responses in a row, -10% per 5 trials in a row without one, toward
-    STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION (90%). Re-armed between trials when it moves.
-  - hold (staircase.QuiescenceStaircase): +25ms per 10 clean holds in a row, up to 0.55s (IBL),
-    and it never steps down -- a broken hold only restarts the count.
-An in-trial wheel-excursion threshold is enforced for the FIRST time, monitored through
-CuePeriod+DelayPeriod -- crossing it aborts the trial, which is then automatically RE-OFFERED (same
-side, TRIAL_TYPE='repeat', after the 7.0s error ITI) rather than simply dropped, per SS3.3.
+    +10% of final per 20 responses in a row, up to STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION (90%),
+    and since 2026-12-18 it never steps down. Re-armed between trials when it moves.
+  - hold (staircase.QuiescenceStaircase): +50ms per 10 clean holds in a row (25ms until
+    2026-12-18), up to 0.55s (IBL), and it never steps down -- a broken hold only restarts the count.
+Every turn before the dot is premature, as in Stage 3 (ported 2026-12-18): the 10deg in-trial limit
+through CuePeriod+DotOnsetDelay (cue / jitter aborts), and the PC's stillness check plus the abort
+events in DotOn ('pre_dot'). Each ends the trial, costs 7.0s and RE-OFFERS the same side
+(TRIAL_TYPE='repeat'), per SS3.3.
 
 Click level starts ~6dB below final for this subject's first VAR_CLICK_ATTENUATION_SESSIONS
 sessions (persisted counter, decremented once per session run regardless of trial count), then
@@ -38,11 +40,12 @@ Every session opens with a warm-up block (20-40 trials, drawn fresh each session
 et al. (2009)'s debiaser (debiasing.HuDebiaser, spec B2, 2026-11-11), which replaced "after an error
 re-present the same side with p=0.80" -- that rule paid a lose-shift animal 62% without listening.
 An abort still re-offers the same side (TRIAL_TYPE='repeat'). A session ends at the first
-of: the 45-minute cap, 3 continuous minutes with no trial initiated, 20 consecutive aborts, or
+of: the 45-minute cap, 5 continuous minutes with no trial initiated or no choice, 20 consecutive
+premature trials, or
 sub-chance accuracy across 3 consecutive 20-trial blocks (SS3.2) -- SESSION_END_REASON records
 which. Stage 4 is done after ONE session meeting staircase.stage4_gates_met() (since
 2026-12-04; it was three in a row): the click-weight criterion of choice_regression.py, >70% correct
-at gamma=+-1.0, abort rate <20%, >=100 main trials, response threshold at 90% and hold at 0.55s.
+at gamma=+-1.0, premature rate <20% on main trials, >=100 main trials, response threshold at 90% and hold at 0.55s.
 It is the last built stage.
 
 Tag H (day-5 triage) and Tag J (non-learner checklist: per-rig speaker SPL calibration, ear
@@ -90,6 +93,7 @@ import session_struct_export
 import session_csv_parser
 import debiasing
 import choice_regression
+import stage3_scaffold   # debiaser_entry() only
 import click_train_v2 as click_train
 import subject_overrides
 from wheel_shaping_plots import WheelShapingPlots
@@ -231,9 +235,16 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # instruction. (MAIN trials only -- warmup/
                                       # repeat excluded, see session_trial_count below)
 
-VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
-VAR_DELAY_DURATION_MIN_S = 0.1       # Tag A: cue-to-go gap, 100-200ms FIXED range at Stage 4
-VAR_DELAY_DURATION_MAX_S = 0.2       # (a delay only from Stage 6 onward, not built here)
+VAR_STIM_DURATION_S = 0.50           # Stage 4's own fixed cue since 2026-12-18 (D8; it was
+                                      # staircase.CUE_DURATION_S = 0.35s, which Stage 3 keeps). The
+                                      # one-sided click train plays during the cue only.
+# No cue-to-dot delay since 2026-12-18 (D1; it was U(0.1, 0.2)s, DelayPeriod): no stage before the
+# delay stage (Stage 6) waits between the cue and the dot other than the dot jitter below.
+STAGE4_RULES = '2026-12-18'           # registered per session; change it whenever a Stage 4 rule
+                                      # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-18':
+                                      # no delay, 0.5s cue, dot jitter U(0.05, 0.25)s, premature
+                                      # turns as Stage 3, threshold only rises (to 0.90), hold
+                                      # +0.05s per 10 clean holds, timeouts in the Hu debiaser.
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -263,9 +274,12 @@ VAR_REWARD_UL = float(os.environ.get('RUN_SESSION_REWARD_UL', 4.0))   # target r
                                       # falls back to the hardcoded default, unchanged behavior.
 VAR_REWARD_DURATION = get_reward_duration_s(VAR_REWARD_UL)
 
-VAR_DOT_ONSET_JITTER_MIN_S = 0.1     # J1 -- unchanged from every earlier stage
-VAR_DOT_ONSET_JITTER_MAX_S = 0.2     # (now a native, abort-guarded DotOnsetDelay state at the
-                                     # end of cue_sma -- see the trial loop)
+VAR_DOT_ONSET_JITTER_MIN_S = 0.05    # dot jitter, as Stage 3 (2026-12-18, D1; it was U(0.1, 0.2)s
+VAR_DOT_ONSET_JITTER_MAX_S = 0.25    # after the delay): cue end -> dot, U(0.05, 0.25)s. A native,
+                                     # abort-guarded DotOnsetDelay state at the end of cue_sma.
+VAR_DOT_PAINT_LAG_S = 0.043          # as Stage 3: measured median, end of the cue machine -> dot on
+                                     # screen; subtracted from DotOnsetDelay's timer so the real
+                                     # wait is the drawn jitter
 VAR_DOT_DISAPPEAR_MIN_S = staircase.DOT_DISAPPEAR_MIN_S   # J2, shared by all stages (spec A5)
 VAR_DOT_DISAPPEAR_MAX_S = staircase.DOT_DISAPPEAR_MAX_S
 
@@ -382,8 +396,10 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'stage4_sessions_history': [],        # bools: did each past Stage-4 session meet
                                            # staircase.stage4_gates_met()? (a record only; one
                                            # qualifying session finishes Stage 4 since 2026-12-04)
-    'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
-                                               # staircase; never written since 2026-11-11
+    'stim_duration_s': VAR_STIM_DURATION_S,   # this stage's cue; written at session end since
+                                               # 2026-12-18 (0.35 -> 0.50, logged once)
+    'consecutive_successes': 0,      # the response staircase's streaks: Stage 2 normally sets
+    'consecutive_failures': 0,       # them; a subject without Stage 2 history crashed (KeyError)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
                                       # skipped it (see VAR_QUIESCENCE_S above).
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
@@ -430,21 +446,31 @@ if _right_turn_override is not None:
 VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 
-STIM_DURATION_RESET_FROM_S = (state.get('stim_duration_s')
-                              if abs((state.get('stim_duration_s') or 0) - VAR_STIM_DURATION_S) > 1e-9
-                              else None)   # left by the old cue staircase
+# The saved cue: Stage 3's 0.35s is the normal arrival value, so 0.35 -> 0.50 is logged once as a
+# change (STIM_DURATION_CHANGED_FROM_S), not as a reset; any other value was left by the old cue
+# staircase (STIM_DURATION_RESET_FROM_S, as before).
+_saved_stim_s = state.get('stim_duration_s') or 0
+STIM_DURATION_CHANGED_FROM_S = (_saved_stim_s if abs(_saved_stim_s - staircase.CUE_DURATION_S) < 1e-9
+                                else None)
+STIM_DURATION_RESET_FROM_S = (_saved_stim_s if abs(_saved_stim_s - VAR_STIM_DURATION_S) > 1e-9
+                              and STIM_DURATION_CHANGED_FROM_S is None else None)
 # Read-only: Stage 1/2 own 'iti_s'. A value above VAR_ITI_S came from the old Stage 3/4 ramp.
 ITI_RESET_FROM_S = (state.data.get('iti_s') if (state.data.get('iti_s') or 0) > VAR_ITI_S + 1e-9 else None)
 
-quiescence_unlocked = state.get('quiescence_unlocked')
-if quiescence_unlocked:
-    quiescence_obj = staircase.QuiescenceStaircase(
-        current_s=state.get('quiescence_s'),
-        consecutive_successes=state.get('quiescence_consecutive_successes'),
-        consecutive_failures=state.get('quiescence_consecutive_failures'),
-        ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
-        successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
-        step_down=False)   # +25ms per 10 clean holds, up to 0.55s, never down (2026-12-04)
+# The trial-start hold always runs in Stage 4 (2026-12-18): a subject whose hold staircase Stage 2
+# never unlocked starts it here at STAGE4_QUIESCENCE_START_S (0.25s) instead of failing the gate
+# forever on quiescence_s=None; the latch is then set at session end.
+QUIESCENCE_STARTED_HERE = not state.get('quiescence_unlocked')
+quiescence_unlocked = True
+quiescence_obj = staircase.QuiescenceStaircase(
+    current_s=(staircase.STAGE4_QUIESCENCE_START_S if QUIESCENCE_STARTED_HERE
+               else state.get('quiescence_s')),
+    consecutive_successes=0 if QUIESCENCE_STARTED_HERE else state.get('quiescence_consecutive_successes'),
+    consecutive_failures=0 if QUIESCENCE_STARTED_HERE else state.get('quiescence_consecutive_failures'),
+    ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
+    successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
+    step_down=False,   # never down (2026-12-04)
+    step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S)   # +0.05s per 10 clean holds, up to 0.55s (D2)
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -505,6 +531,14 @@ my_bpod.register_value('NO_INIT_TIMEOUT_S', VAR_NO_INIT_TIMEOUT_S)
 my_bpod.register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
+if STIM_DURATION_CHANGED_FROM_S is not None:
+    my_bpod.register_value('STIM_DURATION_CHANGED_FROM_S', STIM_DURATION_CHANGED_FROM_S)
+    print("Cue {0:.2f}s from Stage 4 on (saved value was {1:.2f}s)".format(
+        VAR_STIM_DURATION_S, STIM_DURATION_CHANGED_FROM_S), flush=True)
+my_bpod.register_value('STAGE4_RULES', STAGE4_RULES)
+my_bpod.register_value('STIM_DURATION_FIXED_S', VAR_STIM_DURATION_S)
+if QUIESCENCE_STARTED_HERE:
+    my_bpod.register_value('QUIESCENCE_STARTED_IN_STAGE4', True)
 if ITI_RESET_FROM_S is not None:
     my_bpod.register_value('ITI_RESET_FROM_S', ITI_RESET_FROM_S)
     print("ITI fixed at {0:.2f}s from Stage 3 on (saved value was {1:.2f}s)".format(
@@ -755,8 +789,6 @@ while True:
         print("Trial {0} ({1}): side={2}, n_L={3}, n_R={4}".format(
             trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right']), flush=True)
 
-        delay_duration_this_trial = random.uniform(VAR_DELAY_DURATION_MIN_S,
-                                                     VAR_DELAY_DURATION_MAX_S)
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
         abort_iti_after_flash_s = abort_timeout_this_trial - VAR_ABORT_FLASH_S   # flash + this = 7s
         # J1 is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay), so the wheel
@@ -766,6 +798,10 @@ while True:
         # while WheelDotPeriod -- already listening for the choice -- started whenever the upload
         # and RUN happened to finish.)
         dot_onset_jitter_s = random.uniform(VAR_DOT_ONSET_JITTER_MIN_S, VAR_DOT_ONSET_JITTER_MAX_S)
+        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)   # every trial, aborted ones too
+        # DotOnsetDelay's timer is the drawn jitter minus the paint lag, so cue end -> dot on screen
+        # is the drawn jitter (as Stage 3).
+        dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)
         disappear_delay_s = random.uniform(VAR_DOT_DISAPPEAR_MIN_S, VAR_DOT_DISAPPEAR_MAX_S)
         error_flash_delay_s = random.uniform(VAR_ERROR_FLASH_DELAY_MIN_S, VAR_ERROR_FLASH_DELAY_MAX_S)
 
@@ -786,23 +822,13 @@ while True:
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
-                Bpod.Events.Tup: 'DelayPeriod',
-            },
-            output_actions=[])
-
-        cue_sma.add_state(
-            state_name='DelayPeriod',
-            state_timer=delay_duration_this_trial,
-            state_change_conditions={
-                wheel_abort_event_neg: 'WheelAbort',
-                wheel_abort_event_pos: 'WheelAbort',
                 Bpod.Events.Tup: 'DotOnsetDelay',
             },
             output_actions=[])
 
         cue_sma.add_state(
             state_name='DotOnsetDelay',
-            state_timer=dot_onset_jitter_s,
+            state_timer=dot_onset_delay_timer_s,
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
@@ -1104,7 +1130,7 @@ while True:
                 main_premature += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
-            abort_epoch = 'delay' if was_visited(cue_visited, 'DelayPeriod') else 'cue'
+            abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
             runner.register('ABORT', abort_time_abs)
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
                 click_stop_s = abort_time_abs - (cue_audio['t'] + click_train.CLICK_START_OFFSET_S)
@@ -1144,7 +1170,6 @@ while True:
         # (see TrialRunner.run_trial_state_machine()).
         send_t = runner.last_run_t
         runner.register('SM_RUN_TIME', send_t)
-        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)
         runner.register('CUE_TO_CHOICE_GAP_MS', (send_t - cue_result['return_t']) * 1e3)
         register_trial_timing(runner, render, quiescence_duration_this_trial, n_breaks, None,
                               my_bpod.session.current_trial.states_durations, send_t,
@@ -1152,6 +1177,11 @@ while True:
 
         visited = my_bpod.session.current_trial.states_durations
         choice_events = my_bpod.session.current_trial.get_all_timestamps_by_event()
+        # Realised jitter: dot onset (WheelDotPeriod start) - DotOnsetDelay start, host clock.
+        if was_visited(visited, 'WheelDotPeriod') and was_visited(cue_visited, 'DotOnsetDelay'):
+            runner.register('DOT_ONSET_JITTER_ACTUAL_S', round(
+                (send_t + visited['WheelDotPeriod'][-1][0])
+                - (cue_send_t + cue_visited['DotOnsetDelay'][-1][0]), 4))
 
         if was_visited(visited, 'Reward'):
             outcome_state, outcome, rewarded = 'Reward', 'Reward', True
@@ -1199,8 +1229,13 @@ while True:
             response = None
         correct = rewarded if outcome_state in ('Reward', 'ErrorConsumption') else None
 
+        # The debiaser (D6, 2026-12-18, as Stage 3): responses, and a response timeout as an error
+        # on its side; never an abort, a premature turn or DotTimeout. Stage 4 has no correction
+        # trials; a repeat after an abort is recorded like any other trial.
+        hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)
+        if hu_entry is not None:
+            debiaser.record(*hu_entry)
         if correct is not None:
-            debiaser.record(side, correct)
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
                                   'fit': trial_type == 'main'})
 
@@ -1345,6 +1380,9 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+state.set('stim_duration_s', VAR_STIM_DURATION_S)   # so 0.35 -> 0.50 is logged only once
+if QUIESCENCE_STARTED_HERE:
+    state.set('quiescence_unlocked', True)
 state.save()
 
 print("Session: {0} main trials, accuracy(AOS)={1:.1%}, premature rate={2:.1%} on main trials "
