@@ -176,6 +176,13 @@ def stage2_simple_gates_met(trial_count, iti_s, direction_ratio_in_band, trial_c
 DOT_DISAPPEAR_MIN_S = 0.3
 DOT_DISAPPEAR_MAX_S = 0.6
 
+# The dot's size in every wheel-shaping stage (2026-12-21, per instruction: "half a size bigger"):
+# 1.25x dot_display's 480px default = 600px, so it is more noticeable as the go cue. The spec asked
+# for 1.5x (720px), but at the edge position (0.9 of the half width of the 6144px stimulus window,
+# where the dot freezes at the threshold) that would put 53px of it off screen; 600px fits (3065 of
+# 3072px). Only the size changes: colour, contrast, gain, edge fraction, J2 and the freeze don't.
+DOT_DIAMETER_SCALE = 1.25
+
 
 # --- Stages 3-4 (training_protocol.md Revision 2) -----------------------------------------------
 

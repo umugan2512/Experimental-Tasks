@@ -282,7 +282,7 @@ runner.start()   # starts the rotary's own session-long USB stream (see rotary_s
                   # here on, never call an ack-reading rotary command (current_position(),
                   # set_thresholds(), enable/disable_evt_transmission(), ...) directly.
 
-dot = dot_display.create_dot_display()
+dot = dot_display.create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)   # 1.25x (2026-12-21)
 dot.show()
 dot.clear()
 
@@ -295,6 +295,7 @@ my_bpod.register_value('CAMERA_START_TIME', camera.start_time_s)
 my_bpod.register_value('CAMERA_OUTPUT_PATH', camera.output_path)
 my_bpod.register_value('CAMERA_FPS', camera.fps)
 my_bpod.register_value('CAMERA_BACKEND', camera.backend)
+my_bpod.register_value('DOT_DIAMETER_PX', dot_display.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE))
 
 # Geometry-aware FINAL gain (same derivation as full_protocol_lookback_test.py) -- Stage 1's actual
 # gain is this, multiplied by the current (persisted, decaying) gain multiplier.

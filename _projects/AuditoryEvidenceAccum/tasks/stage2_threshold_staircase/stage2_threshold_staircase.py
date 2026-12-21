@@ -396,7 +396,7 @@ runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POL
 runner.start()   # starts the rotary's own session-long USB stream (see rotary_stream.py) -- from
                   # here on, never call an ack-reading rotary command directly.
 
-dot = dot_display.create_dot_display()
+dot = dot_display.create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)   # 1.25x (2026-12-21)
 dot.show()
 dot.clear()
 
@@ -409,6 +409,7 @@ my_bpod.register_value('CAMERA_START_TIME', camera.start_time_s)
 my_bpod.register_value('CAMERA_OUTPUT_PATH', camera.output_path)
 my_bpod.register_value('CAMERA_FPS', camera.fps)
 my_bpod.register_value('CAMERA_BACKEND', camera.backend)
+my_bpod.register_value('DOT_DIAMETER_PX', dot_display.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE))
 
 # rotary_setup.screen_direction_gain() applies this rig's confirmed wheel->screen sign correction
 # (see rotary_setup.py's WHEEL_TO_SCREEN_SIGN) -- previously missing here, unlike every other

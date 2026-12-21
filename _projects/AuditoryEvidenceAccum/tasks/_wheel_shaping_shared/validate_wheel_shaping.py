@@ -3213,6 +3213,17 @@ checks43['abort_flash_rule'] = checks43['abort_flash_rule'] and _wire43 and (
 print("  4c: abort flash switches on (listening, premature >= 0.30) and never off; override beats "
       "state; UM001 on, UM002 forced off, new animals off; wired in Stages 3 and 4: {0}".format(
           checks43['abort_flash_rule']))
+# Part 4b: the bigger dot (1.25x = 600px) is still fully on screen at the edge position; Stages 1-4
+# use it and log it; the factory's default stays 480px for every other task.
+import dot_display as _dd43   # noqa: E402 -- _projects/_shared, on sys.path since Section 16
+_d43 = _dd43.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE)
+checks43['dot_size'] = (
+    staircase.DOT_DIAMETER_SCALE == 1.25 and _d43 == 600 and _dd43.scaled_diameter_px() == 480
+    and _dd43.dot_fits_on_screen(6144, _d43, 0.9) and not _dd43.dot_fits_on_screen(6144, 720, 0.9)
+    and all('create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)' in stage_source(_st)
+            and "register_value('DOT_DIAMETER_PX'" in stage_source(_st) for _st in (1, 2, 3, 4)))
+print("  4b: dot 480 -> {0}px in Stages 1-4 (logged), fully on screen at 0.9 of the 6144px half "
+      "width (1.5x/720px would not be): {1}".format(_d43, checks43['dot_size']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 

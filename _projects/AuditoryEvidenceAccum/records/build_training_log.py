@@ -130,6 +130,7 @@ SESSION_VAL_FIELDS = [
     ('abort_flash_next', 'ABORT_FLASH_NEXT', 'str', 'last'),
     ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
     ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
+    ('dot_diameter_px', 'DOT_DIAMETER_PX', 'num', 'first'),   # 600 since 2026-12-21 (480 before)
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -853,6 +854,7 @@ COLUMNS = [
     ('premature_rate_main', 'Premature rate, main trials (Stage 4)'),
     ('abort_flash_on', 'Abort flash'),
     ('abort_flash_next', 'Abort flash next'),
+    ('dot_diameter_px', 'Dot diameter (px)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),

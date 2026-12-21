@@ -413,16 +413,32 @@ DEFAULT_BACKGROUND_GRAY = 0                   # black background.
 DEFAULT_DOT_GRAY = 255                        # white dot.
 
 
+def scaled_diameter_px(diameter_scale=1.0, diameter_px=None):
+    """ The dot diameter create_dot_display() draws for this diameter_scale (and base diameter_px,
+    default DEFAULT_DOT_DIAMETER_PX) -- for logging it (DOT_DIAMETER_PX). """
+    base = DEFAULT_DOT_DIAMETER_PX if diameter_px is None else diameter_px
+    return int(round(base * diameter_scale))
+
+
+def dot_fits_on_screen(screen_width_px, diameter_px, edge_fraction):
+    """ True if a dot of diameter_px centred at edge_fraction of the half-screen-width (where the
+    wheel-shaping stages freeze it at the threshold) is still fully on screen. """
+    return edge_fraction * (screen_width_px / 2.0) + diameter_px / 2.0 <= screen_width_px / 2.0
+
+
 def create_dot_display(diameter_px=None, background_gray=None, dot_gray=None, screen_index=None,
-                        use_middle_screen_only=None, n_segments=None, active_segment_index=None):
+                        use_middle_screen_only=None, n_segments=None, active_segment_index=None,
+                        diameter_scale=1.0):
     """
+    diameter_scale (2026-12-21, optional): multiplies the diameter; the default 1.0 keeps every
+    caller's size unchanged. The wheel-shaping stages pass staircase.DOT_DIAMETER_SCALE.
     The one place a task script should construct its dot display -- returns a MiddleScreenDotDisplay
     or plain DotDisplay per this rig's own DEFAULT_* constants above (identical public method
     surface either way, so callers never need to branch on which one they got). Every parameter
     defaults to this module's own rig-wide constant; pass an explicit value only to deliberately
     override it for one script.
     """
-    diameter_px = DEFAULT_DOT_DIAMETER_PX if diameter_px is None else diameter_px
+    diameter_px = scaled_diameter_px(diameter_scale, diameter_px)
     background_gray = DEFAULT_BACKGROUND_GRAY if background_gray is None else background_gray
     dot_gray = DEFAULT_DOT_GRAY if dot_gray is None else dot_gray
     screen_index = DEFAULT_DOT_SCREEN_INDEX if screen_index is None else screen_index
