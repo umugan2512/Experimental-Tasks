@@ -247,7 +247,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
                                       # Staircasing of the hold-to-initiate duration then begins
                                       # the NEXT session (not this one) -- see the trial loop and
                                       # session-end bookkeeping below. Carried forward unchanged by
-                                      # Stage 3/4 once set; Stage 5 never re-touches it.
+                                      # Stage 3/4 once set; the former Stage 5 never re-touched it.
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
     'quiescence_consecutive_successes': 0,
     'quiescence_consecutive_failures': 0,
@@ -667,7 +667,7 @@ for trial in range(1, VAR_MAX_TRIALS + 1):
 
         # Per explicit instruction: a genuine movement counts toward the qualifying/session-cap
         # threshold even if reward was withheld (debiasing) -- only a true NoMovement trial (no
-        # response at all) is excluded, same "disengagement vs. genuine attempt" line Stage 3/4/5
+        # response at all) is excluded, same "disengagement vs. genuine attempt" line Stage 3/4
         # already draw via their own trial_type=='main' and correct is not None gate. A trial that
         # ended before the dot (MovedBeforeDot/DotTimeout) never offered a response window, so it
         # is no movement-threshold staircase outcome either way -- but it IS a failed hold.

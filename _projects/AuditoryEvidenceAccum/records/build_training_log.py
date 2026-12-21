@@ -181,7 +181,7 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
                                stage3_qualifying=None, stage4_gates_met=None):
     """ Dispatches to whichever staircase.py gate-check function matches this protocol -- each of
     _SIMPLE_GATES_PROTOCOLS uses a genuinely different function/signature (Stage 2's is
-    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4/5's
+    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4's
     each cover their WHOLE doc-specified criterion). Returns None if the protocol isn't one of
     these four, or if a required input is missing (e.g. no ITI-bearing trial found yet). """
     if protocol_name == 'stage2_threshold_staircase':
@@ -196,7 +196,7 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
     if protocol_name == 'stage4_clicks_direction':
         if stage4_gates_met is not None:
             return stage4_gates_met   # registered by the task (STAGE4_GATES_MET) since 2026-12-04
-        # Older sessions had no staircases in Stage 4 (Stage 5 ran them until 2026-12-04): judged
+        # Older sessions had no staircases in Stage 4 (the former Stage 5 ran them until 2026-12-04): judged
         # on the rest of the gate, as they were then.
         return staircase.stage4_gates_met(accuracy_aos or 0.0, abort_rate or 0.0, trial_count,
                                           click_criterion_met=click_criterion_met,
@@ -272,7 +272,7 @@ def summarize_session(path, parsed=None):
     incorrect_count = wheel_abort_count = 0
     l_count = r_count = lick_count = consumed_reward_count = 0
 
-    # Stage 3/4/5 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
+    # Stage 3/4 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
     # (see session_csv_parser.PROTOCOL_CONFIG), so these stay 0 for Stage 1/2's rows, same as
     # incorrect_count/wheel_abort_count above already do.
     warmup_trial_count = repeat_trial_count = 0
@@ -293,7 +293,7 @@ def summarize_session(path, parsed=None):
                     reward_start = occ[0]
                     break
         water.record_trial(session_csv_parser.lick_ins(trial), reward_start)
-        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4/5's own custom VAL -- absent (None)
+        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4's own custom VAL -- absent (None)
                                                           # for Stage 1/2 and full_protocol_lookback_test
         if outcome == 'rewarded':
             reward_count += 1
@@ -373,7 +373,7 @@ def summarize_session(path, parsed=None):
     session_end_reason = session_csv_parser.find_val_str_backward(trials, session_vals,
                                                                     'SESSION_END_REASON')
 
-    # Stage 3/4/5 only -- all from custom VALs those protocols' own task scripts register;
+    # Stage 3/4 only -- all from custom VALs those protocols' own task scripts register;
     # simply absent (None) for every other protocol.
     response_threshold_start_deg = session_csv_parser.find_val_forward(
         trials, session_vals, 'RESPONSE_THRESHOLD_DEG')
@@ -805,7 +805,7 @@ COLUMNS = [
     ('quiescence_scale_end_s', 'Quiescence scale end (s)'),
     ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4 (whole
                                                  # criterion) -- see _compute_simple_gates_met()
-    # Stage 3/4/5 only, below -- every cross-session-varying value those protocols' own task
+    # Stage 3/4 only, below -- every cross-session-varying value those protocols' own task
     # scripts track, so the training log has a column for each without opening a session struct.
     ('response_threshold_start_deg', 'Response Thresh Start (deg)'),
     ('response_threshold_end_deg', 'Response Thresh End (deg)'),

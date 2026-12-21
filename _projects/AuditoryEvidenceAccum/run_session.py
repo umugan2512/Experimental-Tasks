@@ -37,7 +37,7 @@ needed), all embedded in ONE window (no separate popups)**:
   full panel set is taller than most screens). Fed incrementally: each new trial found in the
   parsed CSV since the last poll has its `add_trial()` arguments reconstructed from the raw STATE/
   EVENT/VAL rows (`classify_trial()` for outcome/side, direct VAL lookups for threshold/gain/ITI/
-  trial_type/response_time/click counts). `p_right_target` (Stage 3-5's debiasing target) is the
+  trial_type/response_time/click counts). `p_right_target` (Stage 3-4's debiasing target) is the
   P_RIGHT_TARGET VAL since the Hu debiaser (2026-11-11). Older sessions never logged it; their
   repeat-after-error target (p=0.80, a deterministic function of the previous trial's own logged
   outcome/side) is replayed trial-by-trial instead.

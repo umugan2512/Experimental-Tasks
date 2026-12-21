@@ -635,7 +635,7 @@ section7_pass = (qs_below_step and qs_stepped_up and qs_ceiling_check and qs_flo
 print("Section 7 result: {0}".format("PASS" if section7_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
-# Section 8: stage4_gates_met(), with the staircase targets Stage 5 had until it was folded into
+# Section 8: stage4_gates_met(), with the staircase targets the former Stage 5 had until it was merged into
 # Stage 4 (2026-12-04)
 # ==================================================================================================
 
@@ -662,7 +662,7 @@ print("  Stage 4 gates: trial count below 200 -> False: {0}".format(s3_fail_tria
 print("  Stage 4 gates: click-weight criterion not met -> False: {0}".format(s3_fail_click is False))
 section8a_pass = s3_pass and s3_fail_click is False and s3_fail_acc is False and s3_fail_abort is False and s3_fail_trials is False
 
-# Stage 5 folded into Stage 4 (2026-12-04): its two staircases are now part of Stage 4's gate.
+# The former Stage 5 merged into Stage 4 (2026-12-04): its two staircases are now part of Stage 4's gate.
 s4_pass = staircase.stage4_gates_met(
     accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True,
     response_threshold_fraction=0.90, quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
@@ -681,7 +681,7 @@ print("  Stage 4 gates: staircase values not passed -> False: {0}".format(s4_fai
 section8b_pass = (s4_pass and s4_fail_resp is False and s4_fail_quiescence is False
                   and s4_fail_missing is False)
 section8c_pass = not hasattr(staircase, 'stage5_gates_met')
-print("  Stage 5's gate and Tag B selection are gone: {0}".format(section8c_pass))
+print("  The former Stage 5's gate and Tag B selection are gone: {0}".format(section8c_pass))
 section8_pass = section8a_pass and section8b_pass and section8c_pass
 print("Section 8 result: {0}".format("PASS" if section8_pass else "FAIL -- see checks above"))
 
@@ -1938,7 +1938,7 @@ print("=" * 100)
 import re as _re25
 _TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 STAGE_DIRS = {1: 'stage1_wheel_shaping', 2: 'stage2_threshold_staircase', 3: 'stage3_tone_side_association',
-              4: 'stage4_clicks_direction'}   # Stage 5 was folded into Stage 4 on 2026-12-04
+              4: 'stage4_clicks_direction'}   # the former Stage 5 was merged into Stage 4 on 2026-12-04
 
 
 def stage_source(stage):

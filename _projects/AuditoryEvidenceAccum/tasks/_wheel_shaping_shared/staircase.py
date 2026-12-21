@@ -167,7 +167,7 @@ DOT_DISAPPEAR_MIN_S = 0.3
 DOT_DISAPPEAR_MAX_S = 0.6
 
 
-# --- Stage 3/4/5 (training_protocol.md Revision 2) -----------------------------------------------
+# --- Stages 3-4 (training_protocol.md Revision 2) -----------------------------------------------
 
 QUIESCENCE_STEP_UP_S = 0.025        # doc: "+25ms per 20 consecutive successful initiations"
 QUIESCENCE_SUCCESSES_TO_STEP_UP = 20
@@ -182,8 +182,8 @@ QUIESCENCE_CEILING_S = 0.55         # IBL level (2026-11-11 spec A1), supersedin
 # The hold window and the exponential's scale both scale with q, so q = 0.55 reproduces IBL exactly
 # (0.4/0.55, 0.7/0.55, 0.35/0.55) and q = 0.1 gives ~0.073-0.127s. Mean hold ~0.96*q.
 # Stages 2-3 stop the scale at 0.25s (spec B10): one new demand per stage, so q can't climb while
-# the click -> side rule is being learned. Stage 4 continues it up to QUIESCENCE_CEILING_S (Stage 5
-# did until 2026-12-04, when it was folded into Stage 4).
+# the click -> side rule is being learned. Stage 4 continues it up to QUIESCENCE_CEILING_S (the former
+# Stage 5 did until 2026-12-04, when it was merged into Stage 4).
 STAGE234_QUIESCENCE_CEILING_S = 0.25
 QUIESCENCE_WINDOW_LO_FACTOR = 0.727
 QUIESCENCE_WINDOW_HI_FACTOR = 1.273
@@ -208,8 +208,8 @@ def draw_quiescence_hold(q, rng):
 STAGE4_ACCURACY_GATE = 0.70         # doc: ">70% correct at gamma=+-1.0"
 STAGE4_ABORT_RATE_GATE = 0.20       # doc: "abort rate <20%"
 
-# Stage 5 was folded into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
-# staircases Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
+# The former Stage 5 was merged into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
+# staircases the former Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
 STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% of edge azimuth)"
                                                     # -- the target, NOT ThresholdStaircase's own 1.0
                                                     # ceiling (which stays; 0.90 just counts as done).
@@ -217,15 +217,15 @@ STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% 
 STAGE4_QUIESCENCE_CEILING_S = QUIESCENCE_CEILING_S   # 0.55s
 STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP = 10
 
-# The response threshold's fallback for Stages 3-5 when a subject's state has no
+# The response threshold's fallback for Stages 3-4 when a subject's state has no
 # 'threshold_fraction' yet (normally Stage 2 has set it): one value for all three (spec B9), Stage
-# 2's own ceiling. Stage 5 used to fall back to 0.45 instead.
+# 2's own ceiling. The former Stage 5 used to fall back to 0.45 instead.
 THRESHOLD_FRACTION_DEFAULT = 1.0
 
-# Stages 3-5 play a FIXED cue (spec A6/B3, 2026-11-11): 0.35s, Ott et al. 2024's stimulus
+# Stages 3-4 play a FIXED cue (spec A6/B3, 2026-11-11): 0.35s, Ott et al. 2024's stimulus
 # duration. The former STAGE34_STIM_DURATION_* staircase (0.25 -> 2.0s) is gone: it added a
 # second change while direction was being learned, and with one-sided clicks it only added
-# more same-side clicks. Cue extension becomes its own stage (Stage 6, not built).
+# more same-side clicks. Cue extension becomes its own stage (Stage 5, not built).
 CUE_DURATION_S = 0.35
 
 # No ITI staircase after Stage 2 (2026-11-11 spec A2): Stages 3-4 use a fixed VAR_ITI_S = 1.5s and
@@ -333,7 +333,7 @@ class QuiescenceStaircase(object):
 
 
 class WarmupGate(object):
-    """ Stage 3-5's session-opening warm-up, gated on performance (spec B7, after Pinto et al.
+    """ Stage 3-4's session-opening warm-up, gated on performance (spec B7, after Pinto et al.
     2018: >= 85% correct and <= 10% side bias) instead of a random 20-40 trials. At least n_min
     warm-up draws, then it ends as soon as the last `accuracy_window` responded warm-up trials are
     >= accuracy correct AND the % correct on left and right trials (over the last `bias_window`
@@ -393,7 +393,7 @@ def stage4_gates_met(accuracy_aos, abort_rate, trial_count, trial_count_gate=200
     it doesn't re-derive them from raw trial data.
     Since 2026-11-11 (spec A7) the session must also meet the click-weight criterion
     (choice_regression.py): accuracy alone can't show the animal is using the clicks.
-    Since 2026-12-04 (Stage 5 folded in) both staircases must also be at their finals: response
+    Since 2026-12-04 (former Stage 5 merged in) both staircases must also be at their finals: response
     threshold >= STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION and hold scale at
     STAGE4_QUIESCENCE_CEILING_S. None (not passed) fails the gate. trial_count >= the gate. """
     response_at_final = (response_threshold_fraction is not None and response_threshold_fraction

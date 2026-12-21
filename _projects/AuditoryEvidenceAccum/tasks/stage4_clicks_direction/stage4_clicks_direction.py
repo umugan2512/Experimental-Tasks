@@ -14,7 +14,7 @@ confirmed on real hardware that this rig's rotary encoder requires the OPPOSITE 
 the click side, not the same one; see the rewarded_event/unrewarded_event assignment below for the
 actual mapping.
 
-Stage 5 ("resume staircases") was folded into this stage on 2026-12-04 (per instruction). Both of
+The former Stage 5 ("resume staircases") was merged into this stage on 2026-12-04 (per instruction). Both of
 its staircases run here, every session, at the same time:
   - response threshold (staircase.ThresholdStaircase, the same class and persisted keys as Stage 2):
     +10% of final per 20 responses in a row, -10% per 5 trials in a row without one, toward
@@ -229,7 +229,7 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 VAR_DELAY_DURATION_MIN_S = 0.1       # Tag A: cue-to-go gap, 100-200ms FIXED range at Stage 4
-VAR_DELAY_DURATION_MAX_S = 0.2       # (staircased 0-750ms only from Stage 7 onward, not built here)
+VAR_DELAY_DURATION_MAX_S = 0.2       # (a delay only from Stage 6 onward, not built here)
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
@@ -366,7 +366,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'click_attenuation_sessions_remaining': VAR_CLICK_ATTENUATION_SESSIONS,
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own gate (stage4_sessions_history)
-    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-5
+    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
     'stage4_sessions_history': [],        # bools: did each past Stage-4 session meet
                                            # staircase.stage4_gates_met()? (a record only; one
                                            # qualifying session finishes Stage 4 since 2026-12-04)
@@ -379,7 +379,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'quiescence_consecutive_failures': 0,
 })
 
-# Response-threshold staircase (Stage 5's, folded in 2026-12-04): +10% of final per 20 responses
+# Response-threshold staircase (the former Stage 5's, merged in 2026-12-04): +10% of final per 20 responses
 # in a row, -10% per 5 trials in a row without one, toward STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION.
 # Same class and persisted keys as Stage 2.
 threshold_obj = staircase.ThresholdStaircase(
@@ -555,7 +555,7 @@ warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WA
                               VAR_WARMUP_EXIT_MAX_BIAS)
 fresh_trial_count = 0           # non-repeat trial draws so far this session
 
-# Hu debiaser, seeded with this subject's responded trials from earlier Stage 3-5 sessions.
+# Hu debiaser, seeded with this subject's responded trials from earlier Stage 3-4 sessions.
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 my_bpod.register_value('HU_HISTORY_SEEDED', debiaser.seeded_trials)   # carried over from Stage 3/4
 choice_trials = []              # every responded trial, for the click-weight regression

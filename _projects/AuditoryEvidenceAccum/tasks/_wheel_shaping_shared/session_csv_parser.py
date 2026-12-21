@@ -106,7 +106,7 @@ PROTOCOL_CONFIG = {
     # and event-index convention (ALL_THRESHOLDS_DEG's 3rd/4th entries for left/right) as that
     # already-validated script, since stage3_tone_side_association.py/stage4_clicks_direction.py/
     # stage5_resume_staircases.py's own state machines were built as direct structural copies of it.
-    # (Stage 5 was folded into Stage 4 on 2026-12-04; no Stage 5 session was ever recorded.)
+    # (The former Stage 5 was merged into Stage 4 on 2026-12-04; no former-Stage-5 session was ever recorded.)
     'stage3_tone_side_association': {
         'rewarded_states': ['Reward'],
         'incorrect_states': ['ErrorConsumption'],
@@ -722,7 +722,7 @@ def real_trials(trials):
 # SESSION_END_REASON at all -- "absence signals an abnormal/early end", same convention as
 # elsewhere in this codebase) always resets the next session back to the FULL quota, matching
 # build_training_log.py's own group_sessions() merge-eligibility rule but keyed on actual absence
-# of a reason rather than the literal string 'completed' (stage3/4/5 scripts never register that
+# of a reason rather than the literal string 'completed' (stage3/4 scripts never register that
 # exact value for their own deliberate endings, unlike stage1/2's for...else branch).
 
 def session_lite_summary(path, protocol_name_filter=None, subject_id_filter=None):
@@ -799,7 +799,7 @@ def compute_remaining_quota(sessions_dir, this_session_name, protocol_name, subj
     however much of it the still-open interrupted bout (see _chain_already_used() above) already
     used -- floored at 1 trial / 60s so a long-interrupted bout never leaves literally nothing to
     run. Returns (remaining_max_trials, remaining_cap_s); either is None if the caller didn't pass
-    that quota at all (e.g. stage1/2 only ever pass full_max_trials, stage3/4/5 only full_cap_s).
+    that quota at all (e.g. stage1/2 only ever pass full_max_trials, stage3/4 only full_cap_s).
     Never raises on a bad/unreadable sibling file -- this is a best-effort welfare nicety, not
     something that should ever block a session from starting. """
     summaries = []

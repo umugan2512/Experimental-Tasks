@@ -3,7 +3,7 @@
 """
 training_protocol.md Revision 2, Stage 3 -- "tone-side association" (new stage, inserted ahead of
 what used to be Stage 3 -- see stage4_clicks_direction.py, pushed up to Stage 4 to make room, and
-stage5_resume_staircases.py, pushed up to Stage 5 and folded into Stage 4 on 2026-12-04).
+stage5_resume_staircases.py, the former Stage 5, merged into Stage 4 on 2026-12-04).
 
 Aim: the click -> side association, from trial 1, with random sides and two temporary aids that
 fade on a fixed schedule (2026-11-11 spec A7; see _wheel_shaping_shared/stage3_scaffold.py). Every
@@ -57,7 +57,7 @@ abort threshold, the dot choice period, reward/error/no-response handling, the
 -6dB click attenuation for the first VAR_CLICK_ATTENUATION_SESSIONS full sessions, calibrated HiFi
 output, camera recording and session-struct export.
 
-The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-5 (2026-11-11 spec A6/B3).
+The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-4 (2026-11-11 spec A6/B3).
 The former within-session cue-duration staircase is gone: it added a second change while
 direction was being learned, and with one-sided clicks it only added same-side clicks. A saved
 'stim_duration_s' other than 0.35s (from that staircase) is registered as
@@ -67,7 +67,7 @@ The ITIs are FIXED from Stage 3 on (2026-11-11 spec A2): correct VAR_ITI_S = 1.5
 leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19). A correct-ITI staircase raised the ITI on
 correct streaks, which cut the reward rate for good performance and shrank the error/correct
 contrast from 2.7x toward 1.33x while direction was being learned. A saved 'iti_s' above 1.5s
-(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-5 no longer write 'iti_s'.
+(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-4 no longer write 'iti_s'.
 
 Hardware/module connection plumbing, thread-inversion render loop, and camera integration are all
 reused as-is from _shared/ and mirror full_protocol_lookback_test.py's already-hardware-validated
@@ -242,7 +242,7 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # warmup excluded,
                                       # see session_trial_count below), same convention as Stage 4
 
-VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
+VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
 STAGE3_RULES = '2026-12-18'           # registered per session; change it whenever a Stage 3 rule
@@ -257,7 +257,7 @@ VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10d
                                       # only. Reused from full_protocol_lookback_test.py's own
                                       # hardware-precedented value since the doc's real derivation
                                       # procedure (derive_intrial_threshold.py) only runs at the
-                                      # END of Stage 5. Replace the persisted 'in_trial_threshold_deg'
+                                      # END of Stage 4. Replace the persisted 'in_trial_threshold_deg'
                                       # once that has run at least once for this subject.
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
@@ -395,7 +395,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own advancement gate (stage3_sessions_history)
     'stage3_progress': dict(stage3_scaffold.DEFAULT_PROGRESS),   # fade step, reserve scaffold, ...
-    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-5
+    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
     'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
                                                # staircase; never written since 2026-11-11
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow

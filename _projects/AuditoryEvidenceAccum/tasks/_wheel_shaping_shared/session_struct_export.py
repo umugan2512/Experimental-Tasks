@@ -80,7 +80,7 @@ def _split_stream_values(trials):
 
 
 # The state each stage's trial starts in -- the one that sends the rotary its '#' marker (Stage 1/2:
-# WheelPeriod, Stage 3/4/5: WheelDotPeriod). See session_csv_parser.wheel_samples_bpod_time().
+# WheelPeriod, Stage 3/4: WheelDotPeriod). See session_csv_parser.wheel_samples_bpod_time().
 _MARKER_STATES = ('WheelPeriod', 'WheelDotPeriod')
 
 

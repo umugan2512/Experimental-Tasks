@@ -157,7 +157,7 @@ _ENGAGEMENT_NO_CHOICE_S_DISPLAY = 300   # VAR_NO_CHOICE_TIMEOUT_S, same caveat (
                                         # timeouts in a row)
 _ENGAGEMENT_NO_INIT_S_DISPLAY = 300     # VAR_NO_INIT_TIMEOUT_S (180 until 2026-12-18)
 
-# Stage 3-5 click raster. The correct turn is AWAY from the click side on this rig: clicks on R
+# Stage 3-4 click raster. The correct turn is AWAY from the click side on this rig: clicks on R
 # are rewarded by the negative rotary crossing, clicks on L by the positive one (REWARDED_EVENT in
 # stage3_tone_side_association.py, rewarded_event in stage4). Re-check it there if the
 # rig's wiring changes.
@@ -181,11 +181,11 @@ class WheelShapingPlots(object):
         """
         :param int stage: 1, 2, 3 or 4 -- controls which panels are meaningful. Stage 1 has no
             direction-ratio withholding and a fixed threshold/decaying gain instead of a staircase.
-            Stage 3/4/5 are a real 2AFC choice (correct/incorrect/abort exist) with clicks -- a
+            Stage 3/4 are a real 2AFC choice (correct/incorrect/abort exist) with clicks -- a
             structurally different panel set from Stage 1/2's shaping-only one, see the new
             mosaic below. Stage 3 (tone-side association) fixes the side for the whole session;
             Stage 4 (formerly "Stage 3") ramps click level, runs per-trial sides and (since
-            2026-12-04, when Stage 5 was folded in) the response-threshold and hold staircases.
+            2026-12-04, when the former Stage 5 was merged in) the response-threshold and hold staircases.
         :param float threshold_final_deg: the FINAL (Stage 3+) movement threshold, used to draw the
             raster's y-axis in real degrees and to express the progress panel's threshold bar as a
             fraction of this value.
@@ -195,9 +195,9 @@ class WheelShapingPlots(object):
             change them. Shown as an annotation on the progress panel so day-over-day movement is
             visible without cross-referencing the state file. Keys not present are simply not
             annotated (e.g. Stage 1 has no 'iti_s').
-        :param dict session_status: Stage 3/4/5 only -- static-for-the-whole-session display info
+        :param dict session_status: Stage 3/4 only -- static-for-the-whole-session display info
             the progress panel can't derive from prev_session_values/add_trial() alone:
-            {'in_trial_threshold_deg': 10.0} (Stage 3-5, the in-trial abort threshold in force),
+            {'in_trial_threshold_deg': 10.0} (Stage 3-4, the in-trial abort threshold in force),
             {'stage2_day', 'day_start_rule', 'prev_day_peak_deg', 'direction_sigma'} (Stage 2),
             {'fade_step', 'p_corr', 'tail_mode', 'asym_step'} (Stage 3's fade schedule),
             {'click_attenuated': True} (Stage 3/4, whether the clicks are still -6dB),
@@ -231,7 +231,7 @@ class WheelShapingPlots(object):
         self._cur_iti_s = None
         self._session_trial_count = 0
 
-        # Staircase trajectory panel (Stage 2/3/4/5 only) -- one entry per trial, aligned 1:1 with
+        # Staircase trajectory panel (Stage 2/3/4 only) -- one entry per trial, aligned 1:1 with
         # self._trial_idx (None for a trial/stage that didn't pass that particular value, filtered
         # out at redraw time rather than ever interpolated/guessed).
         self._threshold_deg_series = []
@@ -246,7 +246,7 @@ class WheelShapingPlots(object):
                                           # rewarded trial so far -- mirrors live_plots.py's own
         self._lickraster_rendered_n = 0
 
-        # --- Stage 3/4/5 only, from here down -----------------------------------------------------
+        # --- Stage 3/4 only, from here down -----------------------------------------------------
         self._accuracy_trial_idx = []
         self._accuracy_values = []       # 1.0/0.0 per MAIN trial, for the rolling-mean line
         self._accuracy_rolling = []
@@ -268,7 +268,7 @@ class WheelShapingPlots(object):
         self._click_z_series = []        # (trial, z) at each refit
         # click raster: (trial, side, outcome4 key, trial type, left times, right times, stop)
         self._click_rows = deque(maxlen=CLICK_RASTER_ROWS)
-        self._e_series = []              # (trial, e_right, e_left), Hu debiaser (Stage 3-5)
+        self._e_series = []              # (trial, e_right, e_left), Hu debiaser (Stage 3-4)
         self._consecutive_aborts = 0
         self._last_choice_time_s = None      # wall time of the last L/R choice (timeouts/aborts don't
         self._time_since_last_choice_s = None   # reset it), as the task's VAR_NO_CHOICE_TIMEOUT_S
@@ -345,7 +345,7 @@ class WheelShapingPlots(object):
         # never shown, and its deferred draw_idle() redraw (~200ms here, more on the rig) used to
         # run inside the first dot.pump() of the next trial, delaying the dot by 300-470ms.
         self._headless = headless
-        # Stage 2/3/4/5 each get one extra row now (the new staircase-trajectory panel) -- Stage 1
+        # Stage 2/3/4 each get one extra row now (the new staircase-trajectory panel) -- Stage 1
         # doesn't, since it has no within-session, per-trial staircase at all (its own
         # threshold/gain change once per QUALIFYING SESSION, constant within any one session, so
         # a within-session trajectory would just be a flat, uninformative line).
@@ -436,13 +436,13 @@ class WheelShapingPlots(object):
         trial, e.g. trial_clicks['realized_delta'] = n_right-n_left, only for a genuine
         Reward/NoReward response) -- feeds the psychometric curve, paired internally with whether
         the response was actually to the right (derived from side+outcome, not a separate
-        parameter). stim_duration_s (Stage 3/4 only) / quiescence_s (Stage 5 only) -- this
+        parameter). stim_duration_s (Stage 3/4 only) / quiescence_s (Stage 4 only; the former Stage 5) -- this
         trial's own CURRENT staircase.BoundedStaircase/QuiescenceStaircase value, feeds the
-        staircase-trajectory panel alongside threshold_deg/iti_s (Stage 2/3/4/5 all feed that
+        staircase-trajectory panel alongside threshold_deg/iti_s (Stage 2/3/4 all feed that
         panel from whichever of these four values apply to that stage). quiescence_s is also the
         Stage 2 quiescence scale. day_water_ul (Stage 1/2): water consumed today so far, for the
-        progress panel. e_right/e_left (Stage 3-5): the Hu debiaser's error rates, for the
-        side-bias panel. click_times_l/click_times_r (Stage 3-5, every trial, aborts included):
+        progress panel. e_right/e_left (Stage 3-4): the Hu debiaser's error rates, for the
+        side-bias panel. click_times_l/click_times_r (Stage 3-4, every trial, aborts included):
         the trial's click times in seconds from cue onset (CLICK_TIMES_L/R), for the click raster.
         click_stop_s: when the clicks stopped (Stage 3's CLICK_STOP_S, else the abort or wheel
         crossing), same zero; clicks after it weren't heard and aren't drawn.
@@ -578,7 +578,7 @@ class WheelShapingPlots(object):
         self._raster_threshold_neg = ax.axhline(0, color='k', linestyle=':', linewidth=0.8)
         ax.axhline(0, color='#888888', linewidth=0.6)
         if self._stage in (3, 4, 5):
-            # Stage 3/4/5 only: a second, TIGHTER pair of reference lines for the in-trial
+            # Stage 3/4 only: a second, TIGHTER pair of reference lines for the in-trial
             # (cue-abort) threshold, distinct from the (looser) response/choice threshold the
             # first pair above already draws -- so it's visible at a glance how close excursions
             # are running to the abort boundary vs. the actual choice boundary.
@@ -616,13 +616,13 @@ class WheelShapingPlots(object):
         1: ['rewarded/100', 'threshold/20% cap', 'gain -> 2.0x', 'L/R balance', 'water today'],
         2: ['trials/100', 'threshold/35deg', 'ITI/1.5s', 'withheld (<20%)', 'quiescence/0.25s'],
     }
-    _CHECKLIST_ROWS = 10   # Stage 3-5 checklist: rows per column (two columns)
+    _CHECKLIST_ROWS = 10   # Stage 3-4 checklist: rows per column (two columns)
     _CHECKLIST_COLORS = {'ok': 'tab:green', 'no': 'tab:red', 'head': 'black', 'info': 'dimgray'}
 
     def _setup_progress_axes(self):
         """ Stage 1/2: one bar per number the stage's own advancement or health check uses, each
         scaled so 1.0 (the dashed line) is its target; green once met, orange when a
-        must-stay-below value is over its limit. Stage 3-5: a checklist instead (2026-11-16, the
+        must-stay-below value is over its limit. Stage 3-4: a checklist instead (2026-11-16, the
         bars were unreadable): each row is a check the task itself makes, its value now, its target
         and whether it's met -- the warm-up, then what the session needs to qualify. """
         ax = self._axes['progress']
@@ -724,10 +724,10 @@ class WheelShapingPlots(object):
         return []
 
     def _checklist_rows(self):
-        """ Stage 3-5 progress checklist: (left rows, right rows), each [(text, state)], state
+        """ Stage 3-4 progress checklist: (left rows, right rows), each [(text, state)], state
         'ok'/'no' (a check met or not),
         'head' (section line) or 'info'. Same checks and targets as the task's own gates
-        (stage3_scaffold.session_qualifies, staircase.stage4_gates_met/stage5_gates_met) and its
+        (stage3_scaffold.session_qualifies, staircase.stage4_gates_met) and its
         WarmupGate, so the numbers here are the ones that decide. """
         st = self._session_status
         n = self._session_trial_count
@@ -777,7 +777,7 @@ class WheelShapingPlots(object):
             checks.append(acc is not None and acc > acc_gate)
         checks.append(bool(z_ok))
         if self._stage == 4:
-            # the two staircases (Stage 5's until it was folded in, 2026-12-04)
+            # the two staircases (the former Stage 5's until it was merged in, 2026-12-04)
             thr = self._cur_threshold_deg or 0
             resp_target = staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION
             q = self._cur_quiescence_s if self._cur_quiescence_s is not None else st.get('quiescence_s')
@@ -964,7 +964,7 @@ class WheelShapingPlots(object):
         self._direction_ratio_line.set_data(x, self._direction_ratio_series)
         ax.set_xlim(0, max(10, x[-1] + 1))
 
-    # --- staircase trajectory (Stage 2/3/4/5 only -- the within-session staircase(s) each of
+    # --- staircase trajectory (Stage 2/3/4 only -- the within-session staircase(s) each of
     # those stages actually has, plotted trial-by-trial rather than just the progress panel's own
     # single CURRENT-value bar) --------------------------------------------------------------------
 
@@ -1172,7 +1172,7 @@ class WheelShapingPlots(object):
         if self._trial_idx:
             ax.set_xlim(0, max(10, self._trial_idx[-1] + 1))
 
-    # --- click raster (Stage 3-5): the last CLICK_RASTER_ROWS trials' click trains, newest on top,
+    # --- click raster (Stage 3-4): the last CLICK_RASTER_ROWS trials' click trains, newest on top,
     # each row labelled with the turn that was correct (rotary sign) and the outcome ---------------
 
     def _setup_click_raster_axes(self):

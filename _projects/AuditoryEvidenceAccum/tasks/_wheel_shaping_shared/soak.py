@@ -223,7 +223,7 @@ def mouse_plan(state, conds, timer=None):
         _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0]
     if state in ('WheelPeriod', 'WheelDotPeriod', 'WheelResponse') and rot:
         # [left, right] by the sign of each event's threshold: conds order puts the REWARDED one
-        # first in Stages 3-5, and the asymmetric threshold uses different events per side.
+        # first in Stages 3-4, and the asymmetric threshold uses different events per side.
         # Stage 3 since 2026-12-16: WheelDotPeriod is a 150ms guard (both crossings -> EarlyTurn)
         # and WheelResponse the rest of the window, so one turn is planned at WheelDotPeriod and
         # carried into WheelResponse (TURN). SOAK_P_EARLY_TURN: P(the turn crosses inside the guard).

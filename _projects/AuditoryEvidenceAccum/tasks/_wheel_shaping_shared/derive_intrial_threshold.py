@@ -36,8 +36,8 @@ def _unwrap_deg(pos_array):
 
 # Each entry is a GROUP of keys whose values together mark every reset; groups are tried in order
 # and the first that yields anything wins. Stream-mode sessions (2026-10-22 on) re-zero the rotary
-# right before EVERY Bpod RUN, logged as SM_RUN_TIME (and, for stage3-5's cue machine,
-# SM_SEND_TIME) -- so both together are the reset times. Older stage3-5 sessions logged only
+# right before EVERY Bpod RUN, logged as SM_RUN_TIME (and, for stage3-4's cue machine,
+# SM_SEND_TIME) -- so both together are the reset times. Older stage3-4 sessions logged only
 # SM_SEND_TIME, older stage1/2 only TRIAL_START.
 ANCHOR_KEYS = (('SM_RUN_TIME', 'SM_SEND_TIME'), ('TRIAL_START',))
 
