@@ -101,7 +101,8 @@ PROTOCOL_CONFIG = {
     # stage inserted ahead of what used to be Stage 3/Stage 4, pushing those up to 4/5). Same
     # real-2AFC-choice shape as full_protocol_lookback_test above (a genuine incorrect/aborted
     # outcome exists, unlike Stage 1/2's shaping-only outcomes), and deliberately the SAME state
-    # names (CuePeriod/DelayPeriod [Stage 4 only; Stage 3 has none since 2026-12-16]/WheelAbort/
+    # names (CuePeriod/DelayPeriod [old Stage 4 sessions only: Stage 3 has none since 2026-12-16,
+    # Stage 4 none since 2026-12-18]/WheelAbort/
     # WheelDotPeriod/Reward/ErrorConsumption/NoResponse)
     # and event-index convention (ALL_THRESHOLDS_DEG's 3rd/4th entries for left/right) as that
     # already-validated script, since stage3_tone_side_association.py/stage4_clicks_direction.py/
@@ -121,6 +122,8 @@ PROTOCOL_CONFIG = {
         'rewarded_states': ['Reward'],
         'incorrect_states': ['ErrorConsumption'],
         'no_movement_states': ['NoResponse'],
+        # every premature trial (cue/jitter WheelAbort, MovedBeforeDot -> PrematurePunish since
+        # 2026-12-18) and DotTimeout
         'aborted_states': ['WheelAbort', 'MovedBeforeDot', 'DotTimeout'],
         'withheld_states': [],
         'side_from': 'event',

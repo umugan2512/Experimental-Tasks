@@ -15,8 +15,8 @@ Mouse profile (env vars, all optional):
                     has that guard any more (Stage 3's was removed on 2026-12-16)
   SOAK_TURN_LEAD_S  every turn starts this long before the dot (a slow 100deg/s turn that begins
                     in DotOnsetDelay, crossing the response threshold 0.35s after it began);
-                    Stage 3's stillness check must catch it, so none of them is rewarded
-  SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-4 abort), default 0.03
+                    the stillness check (Stages 3 and 4) must catch it, so none of them is rewarded
+  SOAK_P_CUE_ABORT P(turn during the cue/jitter, Stages 3-4 abort), default 0.03
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
@@ -284,7 +284,7 @@ def mouse_plan(state, conds, timer=None):
                 LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], TURN['deg'], TURN['dur'])
             return None   # movement only: the fake's abort events aren't position-driven
         return f
-    if state in ('CuePeriod', 'DelayPeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+    if state in ('CuePeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
         return lambda t: rot[-1] if t > 0.05 else None
     if state in ('Reward', 'Consumption') :
         return lambda t: 'Port1In' if random.random() < 0.002 else None

@@ -343,8 +343,9 @@ def summarize_session(path, parsed=None):
     # aborts; 385 attempts, 44%). Fixed 2026-12-16 for Stage 3 only (spec stage3_dot_jitter bug 6):
     # attempts = machines that ran CuePeriod. Every premature trial (cue/jitter WheelAbort, choice
     # MovedBeforeDot, and DotTimeout) is an 'aborted' outcome. combine_group() sums
-    # trial_count, so a merged row's rate uses attempts too. Stage 4 unchanged.
-    if protocol_name == 'stage3_tone_side_association':
+    # trial_count, so a merged row's rate uses attempts too. Stage 4 the same since 2026-12-18 (its
+    # cue/choice machines were always two parsed trials; older Stage 4 rows are rebuilt that way too).
+    if protocol_name in ('stage3_tone_side_association', 'stage4_clicks_direction'):
         attempt_count = sum(1 for t in trials if _visited(t, 'CuePeriod'))
     else:
         attempt_count = len(trials)

@@ -3165,6 +3165,16 @@ checks43['hold_step'] = (
     and all(b >= a for a, b in zip(_q43_seq, _q43_seq[1:])) and abs(_q2.current_s - 0.125) < 1e-9)
 print("  D2: hold 0.25 -> 0.55 in 0.05s steps, never down, never past 0.55; Stage 2/3 step 0.025: "
       "{0}".format(checks43['hold_step']))
+# Logging as Stage 3, and the readers
+_s4src43 = stage_source(4)
+checks43['stage4_logging'] = all(
+    "'{0}'".format(k) in _s4src43 for k in (
+        'N_CLICKS_PLAYED', 'CLICK_STOP_S', 'N_CLICKS_CUE_L', 'N_CLICKS_CUE_R', 'STIM_DURATION_S',
+        'DOT_ONSET_JITTER_S', 'DOT_ONSET_JITTER_ACTUAL_S', 'PRE_DOT_MOVEMENT_DEG', 'PREMATURE_TYPE')) and (
+    "protocol_name in ('stage3_tone_side_association', 'stage4_clicks_direction')"
+    in open(build_training_log.__file__.replace('.pyc', '.py'), encoding='utf-8').read())
+print("  Stage 4 logs clicks played / cue clicks / jitter / pre-dot movement; the log counts its "
+      "attempts: {0}".format(checks43['stage4_logging']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 

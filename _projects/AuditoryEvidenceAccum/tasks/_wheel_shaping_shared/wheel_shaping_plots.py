@@ -257,6 +257,8 @@ class WheelShapingPlots(object):
         self._withheld_count = 0
         self._turns = {'L': 0, 'R': 0}
         self._main_responded = 0
+        self._main_attempts = 0          # Stage 4's gate (2026-12-18, D3): premature on main trials
+        self._main_aborts = 0
         self._main_correct = 0
         self._cur_day_water_ul = None
         self._cur_quiescence_s = None
@@ -504,6 +506,10 @@ class WheelShapingPlots(object):
                 self._outcome4_counts[outcome4_key] += 1
 
             ttype0 = trial_type or 'main'
+            if ttype0 == 'main':
+                self._main_attempts += 1
+                if outcome == 'Abort':
+                    self._main_aborts += 1
             if ttype0 == 'main' and self._warmup_ended_at is None:
                 self._warmup_ended_at = row
             if ttype0 == 'warmup':   # as the task: one draw per warm-up trial, record if responded
@@ -770,6 +776,9 @@ class WheelShapingPlots(object):
         else:
             need_n, n_ok = '>= 100', self._main_responded >= 100
             abort_limit = staircase.STAGE4_ABORT_RATE_GATE
+            # Stage 4's gate (2026-12-18, D3): premature trials over MAIN attempts only (no warm-up,
+            # no repeats), as the task's PREMATURE_RATE_MAIN
+            abort_rate = (self._main_aborts / float(self._main_attempts)) if self._main_attempts else 0.0
         z_ok = None if fit is None else bool(fit['criterion_met'])
         checks = [n_ok, abort_rate < abort_limit]
         if self._stage == 4:
@@ -788,7 +797,7 @@ class WheelShapingPlots(object):
         check('responded main trials', self._main_responded, need_n, n_ok)
         # Stage 3 (2026-12-16): the 'abort' outcomes are every premature trial (wheel aborts,
         # MovedBeforeDot, EarlyTurn) over all attempts -- the premature rate, never "abort rate"
-        check('premature rate' if self._stage == 3 else 'abort rate', pct(abort_rate),
+        check('premature rate' if self._stage == 3 else 'premature (main)', pct(abort_rate),
               '< {0:.0%}'.format(abort_limit), abort_rate < abort_limit)
         if self._stage == 4:
             check('accuracy (main)', pct(acc), '> {0:.0%}'.format(acc_gate), checks[2])
@@ -817,7 +826,7 @@ class WheelShapingPlots(object):
             rows.append(('STAIRCASES (also needed to qualify)', 'head'))
             check('response threshold', '{0:.1f}deg'.format(thr),
                   '>= {0:.1f}deg'.format(resp_target * self._threshold_final_deg), resp_ok)
-            check('hold (+25ms/10 clean)', '-' if q is None else '{0:.3f}s'.format(q),
+            check('hold (+50ms/10 clean)', '-' if q is None else '{0:.3f}s'.format(q),
                   '>= {0:.2f}s'.format(staircase.STAGE4_QUIESCENCE_CEILING_S), q_ok)
             rows.append(('DONE after 1 qualifying session', 'head'))
         # the task ends the session on either of these (it used to be its own panel)

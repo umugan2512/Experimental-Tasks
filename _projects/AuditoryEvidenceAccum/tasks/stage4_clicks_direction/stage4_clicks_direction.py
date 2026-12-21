@@ -655,6 +655,22 @@ def _log_warmup_exit():
 session_end_reason = None
 trial = 0
 
+
+def _register_clicks_played(stop_t, audio_start_t, trial_clicks, cap_s=VAR_STIM_DURATION_S):
+    """ As Stage 3's (copied 2026-12-18). CLICK_STOP_S: the HiFi STOP's state start minus the
+    click train's time zero (the audio start + CLICK_START_OFFSET_S), both host times, capped at the
+    0.5s cue (the train's own end: no click plays after it); N_CLICKS_PLAYED: clicks before it.
+    stop_t None = the train ended by itself. """
+    click_stop_s = (float('inf') if stop_t is None
+                    else stop_t - (audio_start_t + click_train.CLICK_START_OFFSET_S))
+    if cap_s is not None:
+        click_stop_s = min(click_stop_s, cap_s)
+    runner.register('CLICK_STOP_S', round(click_stop_s, 4))
+    runner.register('N_CLICKS_PLAYED', int(sum(1 for t in list(trial_clicks['left_times'])
+                                               + list(trial_clicks['right_times']) if t < click_stop_s)))
+    return click_stop_s
+
+
 def _make_trial_audio(side):
     """ This stage's click train for `side`: ((trial_clicks, stim_seed, stim_resamples), stereo
     waveform). Depends only on the side (fixed durations, per-session level), so the next trial's
@@ -774,6 +790,11 @@ while True:
             '{0:.4f}'.format(t) for t in trial_clicks['right_times']))
         runner.register('N_CLICKS_L', trial_clicks['n_left'])
         runner.register('N_CLICKS_R', trial_clicks['n_right'])
+        # Clicks inside the 0.5s cue window (the whole train in Stage 4; logged as in Stage 3)
+        n_cue_l = int(sum(1 for t in trial_clicks['left_times'] if t < VAR_STIM_DURATION_S))
+        n_cue_r = int(sum(1 for t in trial_clicks['right_times'] if t < VAR_STIM_DURATION_S))
+        runner.register('N_CLICKS_CUE_L', n_cue_l)
+        runner.register('N_CLICKS_CUE_R', n_cue_r)
         runner.register('STIM_SEED', stim_seed)
         if stim_resamples:
             runner.register('STIM_RESAMPLES', stim_resamples)
@@ -1133,7 +1154,7 @@ while True:
             abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
             runner.register('ABORT', abort_time_abs)
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
-                click_stop_s = abort_time_abs - (cue_audio['t'] + click_train.CLICK_START_OFFSET_S)
+                click_stop_s = _register_clicks_played(abort_time_abs, cue_audio['t'], trial_clicks)
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
             runner.register('PREMATURE_TYPE', abort_epoch)
@@ -1249,6 +1270,11 @@ while True:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
 
+        # When the click train stopped (the 0.5s cue's end; CueComplete's STOP), and how many
+        # clicks the animal heard.
+        if 't' in cue_audio:
+            click_stop_s = _register_clicks_played(None, cue_audio['t'], trial_clicks)
+
         consumption_state_name = {'Reward': 'Consumption',
                                    'ErrorConsumption': 'ErrorConsumption'}.get(outcome_state)
         consumption_licked = None
@@ -1270,8 +1296,6 @@ while True:
             threshold_crossing_t = send_t + visited[outcome_state][-1][0]
             dot_disappear_t = threshold_crossing_t + disappear_delay_s
             runner.register('THRESHOLD_CROSSING_TIME', threshold_crossing_t)
-            if 't' in cue_audio:
-                click_stop_s = threshold_crossing_t - (cue_audio['t'] + click_train.CLICK_START_OFFSET_S)
             runner.register('DOT_DISAPPEAR_JITTER_S', disappear_delay_s)
             if outcome_state == 'ErrorConsumption':
                 runner.register('ERROR_FLASH_DELAY_S', error_flash_delay_s)
@@ -1297,7 +1321,7 @@ while True:
         # the panel) for a NoResponse trial, matching add_trial()'s own gating.
         response_time_s = (visited[outcome_state][-1][0]
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
-        click_diff = trial_clicks['realized_delta'] if response_time_s is not None else None
+        click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
 
         # Display only: the turn's rotary sign for the movement raster (a right turn, response 'R',
         # is the negative crossing: rewarded_event for R clicks is left_event).
