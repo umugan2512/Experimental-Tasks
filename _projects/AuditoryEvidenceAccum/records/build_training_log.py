@@ -125,6 +125,12 @@ SESSION_VAL_FIELDS = [
     ('click_freq_override', 'CLICK_FREQ_OVERRIDE', 'str', 'first'),
     ('right_turn_threshold_deg', 'RIGHT_TURN_THRESHOLD_DEG', 'num', 'first'),
     ('right_turn_threshold_next_deg', 'RIGHT_TURN_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    # 2026-12-21: abort flash per animal (Stages 3/4); Stage 4's rules and its gate's premature rate
+    ('abort_flash_on', 'ABORT_FLASH_ON', 'str', 'first'),
+    ('abort_flash_next', 'ABORT_FLASH_NEXT', 'str', 'last'),
+    ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
+    ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
+    ('dot_diameter_px', 'DOT_DIAMETER_PX', 'num', 'first'),   # 600 since 2026-12-21 (480 before)
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -150,6 +156,8 @@ STATE_KEY_COLUMNS = {
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
     'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
+    'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
+    'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
 }
 
 
@@ -181,7 +189,7 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
                                stage3_qualifying=None, stage4_gates_met=None):
     """ Dispatches to whichever staircase.py gate-check function matches this protocol -- each of
     _SIMPLE_GATES_PROTOCOLS uses a genuinely different function/signature (Stage 2's is
-    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4/5's
+    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4's
     each cover their WHOLE doc-specified criterion). Returns None if the protocol isn't one of
     these four, or if a required input is missing (e.g. no ITI-bearing trial found yet). """
     if protocol_name == 'stage2_threshold_staircase':
@@ -196,7 +204,7 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
     if protocol_name == 'stage4_clicks_direction':
         if stage4_gates_met is not None:
             return stage4_gates_met   # registered by the task (STAGE4_GATES_MET) since 2026-12-04
-        # Older sessions had no staircases in Stage 4 (Stage 5 ran them until 2026-12-04): judged
+        # Older sessions had no staircases in Stage 4 (the former Stage 5 ran them until 2026-12-04): judged
         # on the rest of the gate, as they were then.
         return staircase.stage4_gates_met(accuracy_aos or 0.0, abort_rate or 0.0, trial_count,
                                           click_criterion_met=click_criterion_met,
@@ -272,7 +280,7 @@ def summarize_session(path, parsed=None):
     incorrect_count = wheel_abort_count = 0
     l_count = r_count = lick_count = consumed_reward_count = 0
 
-    # Stage 3/4/5 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
+    # Stage 3/4 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
     # (see session_csv_parser.PROTOCOL_CONFIG), so these stay 0 for Stage 1/2's rows, same as
     # incorrect_count/wheel_abort_count above already do.
     warmup_trial_count = repeat_trial_count = 0
@@ -293,7 +301,7 @@ def summarize_session(path, parsed=None):
                     reward_start = occ[0]
                     break
         water.record_trial(session_csv_parser.lick_ins(trial), reward_start)
-        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4/5's own custom VAL -- absent (None)
+        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4's own custom VAL -- absent (None)
                                                           # for Stage 1/2 and full_protocol_lookback_test
         if outcome == 'rewarded':
             reward_count += 1
@@ -342,8 +350,9 @@ def summarize_session(path, parsed=None):
     # aborts; 385 attempts, 44%). Fixed 2026-12-16 for Stage 3 only (spec stage3_dot_jitter bug 6):
     # attempts = machines that ran CuePeriod. Every premature trial (cue/jitter WheelAbort, choice
     # MovedBeforeDot, and DotTimeout) is an 'aborted' outcome. combine_group() sums
-    # trial_count, so a merged row's rate uses attempts too. Stage 4 unchanged.
-    if protocol_name == 'stage3_tone_side_association':
+    # trial_count, so a merged row's rate uses attempts too. Stage 4 the same since 2026-12-18 (its
+    # cue/choice machines were always two parsed trials; older Stage 4 rows are rebuilt that way too).
+    if protocol_name in ('stage3_tone_side_association', 'stage4_clicks_direction'):
         attempt_count = sum(1 for t in trials if _visited(t, 'CuePeriod'))
     else:
         attempt_count = len(trials)
@@ -373,7 +382,7 @@ def summarize_session(path, parsed=None):
     session_end_reason = session_csv_parser.find_val_str_backward(trials, session_vals,
                                                                     'SESSION_END_REASON')
 
-    # Stage 3/4/5 only -- all from custom VALs those protocols' own task scripts register;
+    # Stage 3/4 only -- all from custom VALs those protocols' own task scripts register;
     # simply absent (None) for every other protocol.
     response_threshold_start_deg = session_csv_parser.find_val_forward(
         trials, session_vals, 'RESPONSE_THRESHOLD_DEG')
@@ -805,7 +814,7 @@ COLUMNS = [
     ('quiescence_scale_end_s', 'Quiescence scale end (s)'),
     ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4 (whole
                                                  # criterion) -- see _compute_simple_gates_met()
-    # Stage 3/4/5 only, below -- every cross-session-varying value those protocols' own task
+    # Stage 3/4 only, below -- every cross-session-varying value those protocols' own task
     # scripts track, so the training log has a column for each without opening a session struct.
     ('response_threshold_start_deg', 'Response Thresh Start (deg)'),
     ('response_threshold_end_deg', 'Response Thresh End (deg)'),
@@ -841,6 +850,11 @@ COLUMNS = [
     ('right_turn_threshold_deg', 'Right-turn threshold (deg)'),
     ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
+    ('stage4_rules', 'Stage 4 rules'),
+    ('premature_rate_main', 'Premature rate, main trials (Stage 4)'),
+    ('abort_flash_on', 'Abort flash'),
+    ('abort_flash_next', 'Abort flash next'),
+    ('dot_diameter_px', 'Dot diameter (px)'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),

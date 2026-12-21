@@ -61,12 +61,18 @@ class ThresholdStaircase(object):
     value -- the whole point of the staircase is that it survives across days. """
 
     def __init__(self, current_fraction, consecutive_successes=0, consecutive_failures=0,
-                 floor=0.0):
+                 floor=0.0, ceiling=1.0, step_down=True):
         """ :param floor: lowest fraction a step-down can reach. Stage 2 passes its own starting
         point (0.20) since 2026-11-02, when withheld turns started counting as failures. A value
-        already below the floor is never raised by a step-down. """
+        already below the floor is never raised by a step-down.
+        :param ceiling: highest fraction a step-up can reach (1.0 = the final threshold). A value
+        already above it is kept, never lowered. Stage 4 passes 0.90 (2026-12-18, D4).
+        :param step_down: False = a failure only breaks the success streak and never lowers the
+        threshold (Stage 4 since 2026-12-18, D4: it only ever rises). Stage 2 keeps True. """
         self.current_fraction = current_fraction
         self.floor = floor
+        self.ceiling = ceiling
+        self.step_down = step_down
         self.consecutive_successes = consecutive_successes
         self.consecutive_failures = consecutive_failures
 
@@ -77,12 +83,16 @@ class ThresholdStaircase(object):
             self.consecutive_successes += 1
             self.consecutive_failures = 0
             if self.consecutive_successes >= STAIRCASE_SUCCESSES_TO_STEP_UP:
-                self.current_fraction = round(min(1.0, self.current_fraction + STAIRCASE_STEP_UP), 6)
+                self.current_fraction = round(max(self.current_fraction,
+                                                  min(self.ceiling,
+                                                      self.current_fraction + STAIRCASE_STEP_UP)), 6)
                 self.consecutive_successes = 0
         else:
             self.consecutive_failures += 1
             self.consecutive_successes = 0
-            if self.consecutive_failures >= STAIRCASE_FAILURES_TO_STEP_DOWN:
+            if not self.step_down:
+                self.consecutive_failures = 0
+            elif self.consecutive_failures >= STAIRCASE_FAILURES_TO_STEP_DOWN:
                 self.current_fraction = round(max(min(self.floor, self.current_fraction),
                                                   self.current_fraction - STAIRCASE_STEP_DOWN), 6)
                 self.consecutive_failures = 0
@@ -166,8 +176,15 @@ def stage2_simple_gates_met(trial_count, iti_s, direction_ratio_in_band, trial_c
 DOT_DISAPPEAR_MIN_S = 0.3
 DOT_DISAPPEAR_MAX_S = 0.6
 
+# The dot's size in every wheel-shaping stage (2026-12-21, per instruction: "half a size bigger"):
+# 1.25x dot_display's 480px default = 600px, so it is more noticeable as the go cue. The spec asked
+# for 1.5x (720px), but at the edge position (0.9 of the half width of the 6144px stimulus window,
+# where the dot freezes at the threshold) that would put 53px of it off screen; 600px fits (3065 of
+# 3072px). Only the size changes: colour, contrast, gain, edge fraction, J2 and the freeze don't.
+DOT_DIAMETER_SCALE = 1.25
 
-# --- Stage 3/4/5 (training_protocol.md Revision 2) -----------------------------------------------
+
+# --- Stages 3-4 (training_protocol.md Revision 2) -----------------------------------------------
 
 QUIESCENCE_STEP_UP_S = 0.025        # doc: "+25ms per 20 consecutive successful initiations"
 QUIESCENCE_SUCCESSES_TO_STEP_UP = 20
@@ -182,8 +199,8 @@ QUIESCENCE_CEILING_S = 0.55         # IBL level (2026-11-11 spec A1), supersedin
 # The hold window and the exponential's scale both scale with q, so q = 0.55 reproduces IBL exactly
 # (0.4/0.55, 0.7/0.55, 0.35/0.55) and q = 0.1 gives ~0.073-0.127s. Mean hold ~0.96*q.
 # Stages 2-3 stop the scale at 0.25s (spec B10): one new demand per stage, so q can't climb while
-# the click -> side rule is being learned. Stage 4 continues it up to QUIESCENCE_CEILING_S (Stage 5
-# did until 2026-12-04, when it was folded into Stage 4).
+# the click -> side rule is being learned. Stage 4 continues it up to QUIESCENCE_CEILING_S (the former
+# Stage 5 did until 2026-12-04, when it was merged into Stage 4).
 STAGE234_QUIESCENCE_CEILING_S = 0.25
 QUIESCENCE_WINDOW_LO_FACTOR = 0.727
 QUIESCENCE_WINDOW_HI_FACTOR = 1.273
@@ -208,25 +225,39 @@ def draw_quiescence_hold(q, rng):
 STAGE4_ACCURACY_GATE = 0.70         # doc: ">70% correct at gamma=+-1.0"
 STAGE4_ABORT_RATE_GATE = 0.20       # doc: "abort rate <20%"
 
-# Stage 5 was folded into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
-# staircases Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
+# The former Stage 5 was merged into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
+# staircases the former Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
 STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% of edge azimuth)"
-                                                    # -- the target, NOT ThresholdStaircase's own 1.0
-                                                    # ceiling (which stays; 0.90 just counts as done).
+                                                    # -- the target, and since 2026-12-18 (D4) also
+                                                    # Stage 4's ceiling: its threshold only ever
+                                                    # rises, so it must not step past the target.
+STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION = 0.20    # never reached in Stage 4 (no step-down); a guard
+                                                    # so a corrupted saved value can't take it to 0
 # Stage 4's hold: up to IBL's level, +25ms per 10 clean holds (not 20), and it never steps down.
 STAGE4_QUIESCENCE_CEILING_S = QUIESCENCE_CEILING_S   # 0.55s
 STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP = 10
+STAGE4_QUIESCENCE_STEP_UP_S = 0.05   # since 2026-12-18 (D2; 0.025 before): 0.25 -> 0.55s in 6 steps,
+                                     # at least 60 clean holds. Stage 2/3 keep QUIESCENCE_STEP_UP_S.
+STAGE4_QUIESCENCE_START_S = STAGE234_QUIESCENCE_CEILING_S   # where Stage 4's hold starts for a
+                                     # subject whose hold staircase was never unlocked
 
-# The response threshold's fallback for Stages 3-5 when a subject's state has no
+# The response threshold's fallback for Stages 3-4 when a subject's state has no
 # 'threshold_fraction' yet (normally Stage 2 has set it): one value for all three (spec B9), Stage
-# 2's own ceiling. Stage 5 used to fall back to 0.45 instead.
+# 2's own ceiling. The former Stage 5 used to fall back to 0.45 instead.
 THRESHOLD_FRACTION_DEFAULT = 1.0
 
-# Stages 3-5 play a FIXED cue (spec A6/B3, 2026-11-11): 0.35s, Ott et al. 2024's stimulus
+# Stages 3-4 play a FIXED cue (spec A6/B3, 2026-11-11): 0.35s, Ott et al. 2024's stimulus
 # duration. The former STAGE34_STIM_DURATION_* staircase (0.25 -> 2.0s) is gone: it added a
 # second change while direction was being learned, and with one-sided clicks it only added
-# more same-side clicks. Cue extension becomes its own stage (Stage 6, not built).
+# more same-side clicks. Cue extension becomes its own stage (Stage 5, not built).
 CUE_DURATION_S = 0.35
+
+# The plan for the stages after Stage 4 (2026-12-18, Dr. Mugan's decisions; not built yet -- see
+# parameter_progression.md "Stages 5-8"). One constant each, so they change in one place.
+FINAL_CUE_S = 1.5     # Stage 5's cue grows 0.5 -> 1.5s: the practical minimum for fitting an
+                      # accumulation model, to be revisited once mice reach it
+FINAL_DELAY_S = 0.5   # Stage 6's silent delay grows 0 -> 0.5s; may later rise to 0.75s (the
+                      # proposal's 2:1 ratio of cue region to delay region)
 
 # No ITI staircase after Stage 2 (2026-11-11 spec A2): Stages 3-4 use a fixed VAR_ITI_S = 1.5s and
 # VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19 in Stage 3, 2026-12-04 in Stage 4). The former STAGE34_ITI_* ramp (1.5 -> 3.0s) is gone.
@@ -294,8 +325,9 @@ class QuiescenceStaircase(object):
     Stage 2/3/4: +25ms per 20 consecutive successful initiations (no reset during that trial's
     quiescence hold), -25ms per 5 consecutive resets, floor QUIESCENCE_FLOOR_S, ceiling
     STAGE234_QUIESCENCE_CEILING_S in Stages 2-3. Stage 4 (since 2026-12-04) passes
-    successes_to_step_up=10, step_down=False and ceiling 0.55s (IBL): +25ms per 10 clean holds,
-    and a reset only breaks the streak, never lowers the hold. Same consecutive-counter/
+    successes_to_step_up=10, step_down=False and ceiling 0.55s (IBL): +25ms per 10 clean holds
+    (+50ms since 2026-12-18, step_up_s=STAGE4_QUIESCENCE_STEP_UP_S), and a reset only breaks the
+    streak, never lowers the hold. Same consecutive-counter/
     streak-reset shape as ThresholdStaircase above.
     A trial's actual quiescence duration is drawn fresh each trial by draw_quiescence_hold(current_s)
     -- current_s here is the distribution's scale parameter, not a fixed per-trial duration.
@@ -305,10 +337,12 @@ class QuiescenceStaircase(object):
 
     def __init__(self, current_s, consecutive_successes=0, consecutive_failures=0,
                  ceiling_s=QUIESCENCE_CEILING_S,
-                 successes_to_step_up=QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=True):
+                 successes_to_step_up=QUIESCENCE_SUCCESSES_TO_STEP_UP, step_down=True,
+                 step_up_s=QUIESCENCE_STEP_UP_S):
         self.ceiling_s = ceiling_s
         self.successes_to_step_up = successes_to_step_up
         self.step_down = step_down
+        self.step_up_s = step_up_s
         self.current_s = min(current_s, ceiling_s)
         self.consecutive_successes = consecutive_successes
         self.consecutive_failures = consecutive_failures
@@ -320,7 +354,7 @@ class QuiescenceStaircase(object):
             self.consecutive_successes += 1
             self.consecutive_failures = 0
             if self.consecutive_successes >= self.successes_to_step_up:
-                self.current_s = round(min(self.ceiling_s, self.current_s + QUIESCENCE_STEP_UP_S), 6)
+                self.current_s = round(min(self.ceiling_s, self.current_s + self.step_up_s), 6)
                 self.consecutive_successes = 0
         else:
             self.consecutive_failures += 1
@@ -333,7 +367,7 @@ class QuiescenceStaircase(object):
 
 
 class WarmupGate(object):
-    """ Stage 3-5's session-opening warm-up, gated on performance (spec B7, after Pinto et al.
+    """ Stage 3-4's session-opening warm-up, gated on performance (spec B7, after Pinto et al.
     2018: >= 85% correct and <= 10% side bias) instead of a random 20-40 trials. At least n_min
     warm-up draws, then it ends as soon as the last `accuracy_window` responded warm-up trials are
     >= accuracy correct AND the % correct on left and right trials (over the last `bias_window`
@@ -390,10 +424,12 @@ def stage4_gates_met(accuracy_aos, abort_rate, trial_count, trial_count_gate=200
     finishes Stage 4 on the first session that meets these (since 2026-12-04; it was three
     consecutive sessions). accuracy_aos/abort_rate must already exclude warmup/repeat trials (see
     stage4_clicks_direction.py's own trial classification) -- this function trusts its inputs,
-    it doesn't re-derive them from raw trial data.
+    it doesn't re-derive them from raw trial data. Since 2026-12-18 (D3) Stage 4 passes its
+    premature rate on main trials (PREMATURE_RATE_MAIN: cue/jitter aborts + pre_dot turns over
+    main-trial attempts) as abort_rate.
     Since 2026-11-11 (spec A7) the session must also meet the click-weight criterion
     (choice_regression.py): accuracy alone can't show the animal is using the clicks.
-    Since 2026-12-04 (Stage 5 folded in) both staircases must also be at their finals: response
+    Since 2026-12-04 (former Stage 5 merged in) both staircases must also be at their finals: response
     threshold >= STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION and hold scale at
     STAGE4_QUIESCENCE_CEILING_S. None (not passed) fails the gate. trial_count >= the gate. """
     response_at_final = (response_threshold_fraction is not None and response_threshold_fraction

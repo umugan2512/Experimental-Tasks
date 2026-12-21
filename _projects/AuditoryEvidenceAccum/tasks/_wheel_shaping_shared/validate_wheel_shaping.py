@@ -635,7 +635,7 @@ section7_pass = (qs_below_step and qs_stepped_up and qs_ceiling_check and qs_flo
 print("Section 7 result: {0}".format("PASS" if section7_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
-# Section 8: stage4_gates_met(), with the staircase targets Stage 5 had until it was folded into
+# Section 8: stage4_gates_met(), with the staircase targets the former Stage 5 had until it was merged into
 # Stage 4 (2026-12-04)
 # ==================================================================================================
 
@@ -662,7 +662,7 @@ print("  Stage 4 gates: trial count below 200 -> False: {0}".format(s3_fail_tria
 print("  Stage 4 gates: click-weight criterion not met -> False: {0}".format(s3_fail_click is False))
 section8a_pass = s3_pass and s3_fail_click is False and s3_fail_acc is False and s3_fail_abort is False and s3_fail_trials is False
 
-# Stage 5 folded into Stage 4 (2026-12-04): its two staircases are now part of Stage 4's gate.
+# The former Stage 5 merged into Stage 4 (2026-12-04): its two staircases are now part of Stage 4's gate.
 s4_pass = staircase.stage4_gates_met(
     accuracy_aos=0.75, abort_rate=0.10, trial_count=250, click_criterion_met=True,
     response_threshold_fraction=0.90, quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
@@ -681,7 +681,7 @@ print("  Stage 4 gates: staircase values not passed -> False: {0}".format(s4_fai
 section8b_pass = (s4_pass and s4_fail_resp is False and s4_fail_quiescence is False
                   and s4_fail_missing is False)
 section8c_pass = not hasattr(staircase, 'stage5_gates_met')
-print("  Stage 5's gate and Tag B selection are gone: {0}".format(section8c_pass))
+print("  The former Stage 5's gate and Tag B selection are gone: {0}".format(section8c_pass))
 section8_pass = section8a_pass and section8b_pass and section8c_pass
 print("Section 8 result: {0}".format("PASS" if section8_pass else "FAIL -- see checks above"))
 
@@ -1938,7 +1938,7 @@ print("=" * 100)
 import re as _re25
 _TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 STAGE_DIRS = {1: 'stage1_wheel_shaping', 2: 'stage2_threshold_staircase', 3: 'stage3_tone_side_association',
-              4: 'stage4_clicks_direction'}   # Stage 5 was folded into Stage 4 on 2026-12-04
+              4: 'stage4_clicks_direction'}   # the former Stage 5 was merged into Stage 4 on 2026-12-04
 
 
 def stage_source(stage):
@@ -1991,12 +1991,13 @@ for _st in (3, 4):
     _abort_iti = _re25.search(r"state_name='AbortITI',\s*state_timer=(\w+)", _src)
     # Stage 3 since 2026-12-16: a white-screen flash (0.1s since 12-17) (AbortPunish) inside the 7s, so AbortITI
     # is the remainder; the abort still costs VAR_INCORRECT_ITI_S in total.
-    _iti_name = 'abort_iti_after_flash_s' if _st == 3 else 'abort_timeout_this_trial'
+    # Stage 4 the same since 2026-12-18 (premature handling ported from Stage 3).
+    _iti_name = 'abort_iti_after_flash_s'
     abort_checks[_st] = ('VAR_ABORT_TIMEOUT' not in _src
                          and 'abort_timeout_this_trial = VAR_INCORRECT_ITI_S' in _src
                          and _abort_iti is not None and _abort_iti.group(1) == _iti_name
-                         and (_st != 3 or 'abort_iti_after_flash_s = abort_timeout_this_trial - '
-                                          'VAR_ABORT_FLASH_S' in _src)
+                         and 'abort_iti_after_flash_s = abort_timeout_this_trial - '
+                             'VAR_ABORT_FLASH_S' in _src
                          and "runner.register('ABORT_ITI_S', abort_timeout_this_trial)" in _src)
 print("  Stages 3-4: AbortITI lasts VAR_INCORRECT_ITI_S, no VAR_ABORT_TIMEOUT_* left, ABORT_ITI_S "
       "registered: {0}".format(abort_checks))
@@ -2037,8 +2038,10 @@ print("Section 28: A6: initial cue 0.35s, and every trial's cue window has a cli
 print("=" * 100)
 
 import click_train_v2 as _ct28
-cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(4))
-print("  Stage 3/4 cue is fixed at 0.35s: {0}".format(cue_ok))
+# Stage 4's own fixed cue is 0.5s since 2026-12-18 (D8); Stage 3 keeps CUE_DURATION_S = 0.35s.
+cue_ok = (staircase.CUE_DURATION_S == 0.35 and 'VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in stage_source(3)
+          and _re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', stage_source(4), _re25.M) is not None)
+print("  Stage 3 cue fixed at 0.35s, Stage 4's at 0.50s: {0}".format(cue_ok))
 _rng28 = np.random.RandomState(28)
 _n, _resampled, _empty = 20000, 0, 0
 for _ in range(_n):
@@ -2077,8 +2080,13 @@ print("=" * 100)
 cue_fixed = {}
 for _st in (3, 4):
     _src = stage_source(_st)
-    cue_fixed[_st] = ('VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in _src
-                      and 'stim_duration_staircase' not in _src and "state.set('stim_duration_s'" not in _src
+    # Stage 4: its own fixed 0.50s (2026-12-18), saved at session end so 0.35 -> 0.50 logs once.
+    cue_fixed[_st] = (('VAR_STIM_DURATION_S = staircase.CUE_DURATION_S' in _src
+                       and "state.set('stim_duration_s'" not in _src) if _st == 3 else
+                      (_re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', _src, _re25.M) is not None
+                       and "state.set('stim_duration_s', VAR_STIM_DURATION_S)" in _src
+                       and "register_value('STIM_DURATION_CHANGED_FROM_S'" in _src))
+    cue_fixed[_st] = (cue_fixed[_st] and 'stim_duration_staircase' not in _src
                       and ('CLICK_START_OFFSET_S + stim_duration_this_trial' in _src
                            or 'CLICK_START_OFFSET_S + VAR_STIM_DURATION_S' in _src))
 for _st in (3, 4):
@@ -2602,10 +2610,10 @@ jitter_ok = (_jmin == 0.05 and _jmax == 0.25 and _draws.min() >= 0.05 and _draws
 print("  1. jitter U({0}, {1})s, flat over 10 bins (min/max bin {2}/{3} of {4:.0f}), timer = jitter - "
       "0.043s paint lag: {5}".format(_jmin, _jmax, _hist.min(), _hist.max(), _hist.mean(), jitter_ok))
 
-# 2. No delay in Stage 3; Stage 4 keeps it.
+# 2. No delay in Stage 3, nor in Stage 4 since 2026-12-18 (D1).
 nodelay_ok = ("state_name='DelayPeriod'" not in _src39_3 and 'VAR_DELAY_DURATION_' not in _src39_3
-              and "state_name='DelayPeriod'" in _src39_4 and 'VAR_DELAY_DURATION_MIN_S' in _src39_4)
-print("  2. Stage 3 has no DelayPeriod / VAR_DELAY_DURATION_*, Stage 4 still has both: {0}".format(nodelay_ok))
+              and "state_name='DelayPeriod'" not in _src39_4 and 'VAR_DELAY_DURATION_' not in _src39_4)
+print("  2. Stages 3 and 4 have no DelayPeriod / VAR_DELAY_DURATION_*: {0}".format(nodelay_ok))
 
 # 3. The gate fails on each condition alone; 2 consecutive qualifying sessions at the last step.
 gate_ok = (_s39.session_qualifies(100, 0.29, True)
@@ -3013,10 +3021,11 @@ print("  5. always freezes on R, 75% correct on L: R trials {0:.0%} (old rule {1
       "{2:.0%} (old {3:.0%}); corrections after a timeout: {4}; accuracy {5:.0%} -> {6}".format(
           _new75, _old75, _new100, _old100, _c75, _acc75, freeze41_ok))
 
-# 6. UM002's aborts have no flash; everyone else's keep it; the stage script wires both.
+# 6. UM002's aborts have no flash; since 2026-12-21 the flash is off by default and switched on per
+# animal (UM001 starts on) -- section 43 tests the rule; the stage script wires it.
 _s3src41 = stage_source(3)
-flash41_ok = (_so.abort_flash('UM002') is False and _so.abort_flash('UM001') is True
-              and _so.abort_flash('test') is True
+flash41_ok = (_so.abort_flash_on('UM002', None) is False and _so.abort_flash_on('UM001', None) is True
+              and _so.abort_flash_on('test', None) is False
               and 'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None' in _s3src41
               and 'hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)'
               in _s3src41)
@@ -3024,6 +3033,199 @@ print("  6. abort flash off for UM002 only, wired in Stage 3; debiaser_entry use
 
 section41_pass = attempt41_ok and real41_ok and feeder41_ok and entry41_ok and freeze41_ok and flash41_ok
 print("Section 41 result: {0}".format("PASS" if section41_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+print()
+print("=" * 100)
+print("SECTION 42: a timeout costs the error ITI; disengagement stops at 5 min (2026-12-18)")
+print("=" * 100)
+checks42 = {}
+for _st in (3, 4):
+    _src42 = stage_source(_st)
+    _nr = _re25.search(r"state_name='NoResponse',.*?state_change_conditions=\{Bpod\.Events\.Tup: '(\w+)'\}",
+                       _src42, _re25.S)
+    _no_init = _re25.search(r'^VAR_NO_INIT_TIMEOUT_S\s*=\s*([0-9 *]+?)\s*#', _src42, _re25.M)
+    _no_choice = _re25.search(r'^VAR_NO_CHOICE_TIMEOUT_S\s*=\s*([0-9 *]+?)\s*#', _src42, _re25.M)
+    checks42[_st] = (
+        _nr is not None and _nr.group(1) == 'IncorrectITI'
+        and "register_value('NO_RESPONSE_ITI_S', VAR_INCORRECT_ITI_S)" in _src42
+        and _no_init is not None and eval(_no_init.group(1)) == 300
+        and _no_choice is not None and eval(_no_choice.group(1)) == 300
+        and "session_end_reason = 'no_initiation_5min'" in _src42
+        and "if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:" in _src42
+        and "session_end_reason = 'no_choice_5min'" in _src42
+        # only a real choice resets the timer
+        and _re25.search(r"if outcome in \('Reward', 'NoReward'\):[^\n]*\n\s*last_choice_time = "
+                         r"host_clock\.now\(\)", _src42) is not None
+        and _src42.count('last_choice_time = ') == 2
+        and 'consecutive_no_responses' not in _src42
+        and "register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)" in _src42)
+    print("  Stage {0}: NoResponse -> IncorrectITI, stops at 5 min no choice / no trial: {1}".format(
+        _st, checks42[_st]))
+_s3src42 = stage_source(3)
+rules42_ok = "'2026-12-18': a timeout costs the error ITI" in _s3src42   # STAGE3_RULES moved on (2026-12-21)
+print("  STAGE3_RULES history has '2026-12-18': {0}".format(rules42_ok))
+# dashboard checklist limits (display constants mirroring the stage VARs)
+import wheel_shaping_plots as _wsp42
+dash42_ok = (_wsp42._ENGAGEMENT_NO_CHOICE_S_DISPLAY == 300
+             and _wsp42._ENGAGEMENT_NO_INIT_S_DISPLAY == 300
+             and not hasattr(_wsp42, '_ENGAGEMENT_NO_RESPONSE_LIMIT_DISPLAY'))
+print("  dashboard checklist limits 300s/300s: {0}".format(dash42_ok))
+section42_pass = checks42[3] and checks42[4] and rules42_ok and dash42_ok
+print("Section 42 result: {0}".format("PASS" if section42_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+print()
+print("=" * 100)
+print("SECTION 43: Stage 4 fixed and retimed (stage_renumbering_and_timing spec, 2026-12-18)")
+print("=" * 100)
+checks43 = {}
+# D4: in Stage 4 the turn threshold only ever rises, to 0.90, never past it.
+_ts = staircase.ThresholdStaircase(0.8, floor=staircase.STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION,
+                                   ceiling=staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
+                                   step_down=False)
+for _ in range(200):
+    _ts.record_outcome(False)
+_after_fail = _ts.current_fraction
+for _ in range(19):
+    _ts.record_outcome(True)
+_before_20 = _ts.current_fraction
+_ts.record_outcome(True)
+_after_20 = _ts.current_fraction
+for _ in range(200):
+    _ts.record_outcome(True)
+_ts_hi = staircase.ThresholdStaircase(1.0, ceiling=0.90, step_down=False)
+for _ in range(40):
+    _ts_hi.record_outcome(True)
+for _ in range(10):
+    _ts_hi.record_outcome(False)
+# Stage 2 (the defaults) still steps down after 5 failures and up to 1.0
+_ts2 = staircase.ThresholdStaircase(0.5, floor=0.2)
+for _ in range(5):
+    _ts2.record_outcome(False)
+_ts2b = staircase.ThresholdStaircase(0.95)
+for _ in range(20):
+    _ts2b.record_outcome(True)
+checks43['threshold_only_rises'] = (
+    abs(_after_fail - 0.8) < 1e-9 and abs(_before_20 - 0.8) < 1e-9 and abs(_after_20 - 0.9) < 1e-9
+    and abs(_ts.current_fraction - 0.9) < 1e-9 and abs(_ts_hi.current_fraction - 1.0) < 1e-9
+    and abs(_ts2.current_fraction - 0.4) < 1e-9 and abs(_ts2b.current_fraction - 1.0) < 1e-9)
+print("  D4: 200 failures leave 0.80; 20 responses -> 0.90; never past 0.90; a 1.0 start kept; "
+      "Stage 2 unchanged: {0}".format(checks43['threshold_only_rises']))
+_s4src43 = stage_source(4)
+_bpod43 = _s4src43.find('my_bpod = Bpod()')
+_starts43 = [i for i in (_s4src43.find('VAR_MIN_START_THRESHOLD_FRACTION = 0.50'),
+                         _s4src43.find('VAR_MIN_START_THRESHOLD_DEG = 20.0'),
+                         _s4src43.find('_right_turn_override = subject_overrides.right_turn_threshold('))]
+checks43['startup_checks'] = (_bpod43 > 0 and all(0 < i < _bpod43 for i in _starts43)
+                              and _s4src43.count('sys.exit(1)') >= 2)
+print("  D4/D7: threshold < 0.50 / 20deg and an active right-turn override stop Stage 4 before "
+      "Bpod: {0}".format(checks43['startup_checks']))
+# D1/D8/D6/D2 and the premature port, from the Stage 4 source
+_dotoff = _re25.search(r"state_name='DotOn',.*?state_change_conditions=\{(.*?)\}", _s4src43, _re25.S)
+checks43['stage4_timing'] = (
+    "state_name='DelayPeriod'" not in _s4src43 and 'VAR_DELAY_DURATION' not in _s4src43
+    and _re25.search(r'^VAR_STIM_DURATION_S = 0\.50\b', _s4src43, _re25.M) is not None
+    and abs(staircase.CUE_DURATION_S - 0.35) < 1e-12
+    and _re25.search(r'^VAR_DOT_ONSET_JITTER_MIN_S = 0\.05\b', _s4src43, _re25.M) is not None
+    and _re25.search(r'^VAR_DOT_ONSET_JITTER_MAX_S = 0\.25\b', _s4src43, _re25.M) is not None
+    and 'dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)' in _s4src43
+    and "Bpod.Events.Tup: 'DotOnsetDelay'" in _s4src43
+    and "STAGE4_RULES = '2026-12-18'" in _s4src43
+    and "register_value('STAGE4_RULES', STAGE4_RULES)" in _s4src43
+    and 'stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)' in _s4src43
+    and 'step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S' in _s4src43)
+print("  D1/D8/D6: no DelayPeriod, 0.5s cue (Stage 3 keeps 0.35), jitter U(0.05,0.25)-paint lag, "
+      "STAGE4_RULES, timeouts in the debiaser: {0}".format(checks43['stage4_timing']))
+checks43['stage4_premature'] = (
+    _dotoff is not None and all(k in _dotoff.group(1) for k in (
+        "PC_EVENT_NOT_STILL: 'MovedBeforeDot'", "wheel_abort_event_neg: 'MovedBeforeDot'",
+        "wheel_abort_event_pos: 'MovedBeforeDot'"))
+    and _re25.search(r"state_name='MovedBeforeDot',.*?Tup: 'PrematurePunish'", _s4src43, _re25.S) is not None
+    and _re25.search(r"state_name='PrematurePunish',.*?Tup: 'PrematureITI'", _s4src43, _re25.S) is not None
+    and 'still_check_deg=VAR_PRE_DOT_STILL_DEG' in _s4src43
+    and "runner.register('PREMATURE_RATE_MAIN'" in _s4src43
+    and 'accuracy_aos, premature_rate_main, session_trial_count' in _s4src43
+    and 'EarlyTurn' not in _s4src43)
+print("  premature turns as Stage 3 (stillness check, DotOn aborts, PrematurePunish/ITI), gate on "
+      "main-trial premature rate, no early-turn guard: {0}".format(checks43['stage4_premature']))
+# D2: Stage 4's hold climbs 0.25 -> 0.55 in 0.05s steps, never down; Stage 2/3's step unchanged
+_q43 = staircase.QuiescenceStaircase(0.25, ceiling_s=staircase.STAGE4_QUIESCENCE_CEILING_S,
+                                     successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
+                                     step_down=False, step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S)
+_q43_seq = []
+for _i in range(120):
+    _q43.record_outcome(_i % 37 != 36)   # a broken hold now and then only restarts the count
+    _q43_seq.append(_q43.current_s)
+_q43_vals = sorted(set(_q43_seq))
+_q2 = staircase.QuiescenceStaircase(0.1)
+for _ in range(20):
+    _q2.record_outcome(True)
+checks43['hold_step'] = (
+    _q43_vals == [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55] and max(_q43_seq) <= 0.55 + 1e-12
+    and all(b >= a for a, b in zip(_q43_seq, _q43_seq[1:])) and abs(_q2.current_s - 0.125) < 1e-9)
+print("  D2: hold 0.25 -> 0.55 in 0.05s steps, never down, never past 0.55; Stage 2/3 step 0.025: "
+      "{0}".format(checks43['hold_step']))
+# Logging as Stage 3, and the readers
+_s4src43 = stage_source(4)
+checks43['stage4_logging'] = all(
+    "'{0}'".format(k) in _s4src43 for k in (
+        'N_CLICKS_PLAYED', 'CLICK_STOP_S', 'N_CLICKS_CUE_L', 'N_CLICKS_CUE_R', 'STIM_DURATION_S',
+        'DOT_ONSET_JITTER_S', 'DOT_ONSET_JITTER_ACTUAL_S', 'PRE_DOT_MOVEMENT_DEG', 'PREMATURE_TYPE')) and (
+    "protocol_name in ('stage3_tone_side_association', 'stage4_clicks_direction')"
+    in open(build_training_log.__file__.replace('.pyc', '.py'), encoding='utf-8').read())
+print("  Stage 4 logs clicks played / cue clicks / jitter / pre-dot movement; the log counts its "
+      "attempts: {0}".format(checks43['stage4_logging']))
+# Item 7: derive_intrial_threshold measures sound onset -> dot only, carries across a re-zero, and
+# never writes state.
+_tr43 = [{'vals': {'SM_SEND_TIME': 0.5, 'WHEEL_POS': ['0.9,0.0', '1.0,1.0', '1.2,4.0'],
+                   'CUE_ONSET_TIME': 1.0}},
+         {'vals': {'SM_RUN_TIME': 1.3, 'WHEEL_POS': ['1.35,1.0', '1.6,-20.0'], 'DOT_ONSET_TIME': 1.5}}]
+_exc43 = derive_intrial_threshold.cue_window_excursions(_tr43)
+_dsrc43 = open(derive_intrial_threshold.__file__.replace('.pyc', '.py'), encoding='utf-8').read()
+checks43['derive_cue_window'] = (len(_exc43) == 1 and abs(_exc43[0] - 4.0) < 1e-9
+                                 and 'state.set' not in _dsrc43 and 'StageState' not in _dsrc43
+                                 and derive_intrial_threshold.CUE_WINDOW_PERCENTILES == (80, 95, 99))
+print("  derive_intrial_threshold: sound onset -> dot only (4.0deg on the synthetic trial, after-dot "
+      "movement ignored), percentiles 80/95/99, never writes state: {0}".format(checks43['derive_cue_window']))
+# Part 4c: abort flash off by default, switched on per animal, never off automatically
+import subject_overrides as _so43
+_nf = _so43.next_abort_flash
+checks43['abort_flash_rule'] = (
+    _nf(False, True, 0.35)[0] is True              # listening, premature 0.35 -> on
+    and _nf(False, False, 0.60)[0] is False        # not listening, premature 0.60 -> stays off
+    and _nf(False, True, 0.10)[0] is False         # listening, premature 0.10 -> stays off
+    and _nf(True, True, 0.05)[0] is True           # once on, a good session doesn't switch it off
+    and _nf(True, False, 0.0)[0] is True
+    and _so43.abort_flash_on('UM002', True) is False   # the override beats the saved state
+    and _so43.abort_flash_on('UM001', None) is True    # migration: UM001 starts on
+    and _so43.abort_flash_on('UM001', False) is False  # ...but a saved value wins after that
+    and _so43.abort_flash_on('NEWMOUSE', None) is False
+    and _so43.abort_flash_on('NEWMOUSE', True) is True)
+_wire43 = all(all(k in stage_source(_st) for k in (
+    "subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))",
+    "register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)",
+    "runner.register('ABORT_FLASH_NEXT', _flash_next)", "runner.register('ABORT_FLASH_REASON', _flash_reason)",
+    "state.set('abort_flash_on', _flash_next)",
+    'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None')) for _st in (3, 4))
+checks43['abort_flash_rule'] = checks43['abort_flash_rule'] and _wire43 and (
+    "STAGE3_RULES = '2026-12-21'" in stage_source(3))
+print("  4c: abort flash switches on (listening, premature >= 0.30) and never off; override beats "
+      "state; UM001 on, UM002 forced off, new animals off; wired in Stages 3 and 4: {0}".format(
+          checks43['abort_flash_rule']))
+# Part 4b: the bigger dot (1.25x = 600px) is still fully on screen at the edge position; Stages 1-4
+# use it and log it; the factory's default stays 480px for every other task.
+import dot_display as _dd43   # noqa: E402 -- _projects/_shared, on sys.path since Section 16
+_d43 = _dd43.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE)
+checks43['dot_size'] = (
+    staircase.DOT_DIAMETER_SCALE == 1.25 and _d43 == 600 and _dd43.scaled_diameter_px() == 480
+    and _dd43.dot_fits_on_screen(6144, _d43, 0.9) and not _dd43.dot_fits_on_screen(6144, 720, 0.9)
+    and all('create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)' in stage_source(_st)
+            and "register_value('DOT_DIAMETER_PX'" in stage_source(_st) for _st in (1, 2, 3, 4)))
+print("  4b: dot 480 -> {0}px in Stages 1-4 (logged), fully on screen at 0.9 of the 6144px half "
+      "width (1.5x/720px would not be): {1}".format(_d43, checks43['dot_size']))
+section43_pass = all(checks43.values())
+print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
 
@@ -3053,6 +3255,8 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section38_pass and
                  section39_pass and
                  section40_pass and
-                 section41_pass)
+                 section41_pass and
+                 section42_pass and
+                 section43_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)

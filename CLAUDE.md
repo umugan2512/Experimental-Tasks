@@ -797,12 +797,38 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
     steps back.
   - `STAGE3_RULES='2026-12-17'`: a response timeout counts in the Hu debiaser as an error on its
-    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial. Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
+    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial.
+  - `STAGE3_RULES='2026-12-18'` (Stages 3 and 4): a timeout costs the error ITI (`NoResponse` →
+    `IncorrectITI`, 7.0s; was the 1.5s `ITI`), and the disengagement stops are 5 min: no choice
+    (`no_choice_5min`, replaces 10 timeouts in a row) and no trial started (`no_initiation_5min`,
+    was 3 min). Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
     machines.
   - Wheel turns are always shown as ±180° (per instruction): the stillness check only folds each
     sample step into ±180° and reports a movement size; nothing is unwrapped for display.
   - Not on hardware yet: photodiode jitter, clicks ending at 0.35s, the stillness check with a
     hand-turned wheel, the 7s `PrematureITI`.
+- **Stage numbering and Stage 4 retime (Dr. Mugan's `stage_renumbering_and_timing_for_claude_code.md`,
+  2026-12-18; built 2026-12-21 on branch `stage4-retime-2026-12-21`)** -- details in
+  `parameter_progression.md` (numbering table, "Timing in every stage", "Stages 5-8"):
+  - New numbers: the former Stage 5 is merged into Stage 4, so cue extension (+ easy two-sided
+    clicks) is Stage 5, the delay Stage 6, harder gammas Stage 7, the full set Stage 8. Only text
+    changed; module, VAL, state-key and session names are unchanged. `FINAL_CUE_S = 1.5`,
+    `FINAL_DELAY_S = 0.5` (`staircase.py`, unused until Stage 5/6 are built). No delay before Stage 6.
+  - `STAGE4_RULES='2026-12-18'`: no `DelayPeriod`; 0.5s cue (Stage 4's own `VAR_STIM_DURATION_S`;
+    `CUE_DURATION_S` stays 0.35 for Stage 3); dot jitter U(0.05, 0.25)s as Stage 3; premature turns
+    ported from Stage 3 (stillness check, `DotOn` aborts, `PrematurePunish`/`PrematureITI`, 7s, same
+    side again); the gate uses `PREMATURE_RATE_MAIN` < 0.20 (main trials only); the threshold only
+    rises (`ThresholdStaircase(step_down=False, ceiling=0.90)`); the hold steps +0.05s per 10 clean
+    holds to 0.55s (`QuiescenceStaircase(step_up_s=)`); timeouts in the Hu debiaser. Stage 4 refuses
+    to start (before Bpod) on a threshold < 0.50 of final / 20deg or an active right-turn override.
+  - Abort flash (Stages 3 and 4, `STAGE3_RULES='2026-12-21'`): off by default, saved per animal as
+    `abort_flash_on`, switched on after a session with the click criterion met and
+    `PREMATURE_RATE` >= 0.30, never off automatically; a `subject_overrides` `'abort_flash'` entry
+    beats it (UM002 forced off). UM001 starts on via `ABORT_FLASH_INITIAL` (code, not `subjects/`).
+  - The dot is 1.25x in Stages 1-4 (480 -> 600px, `staircase.DOT_DIAMETER_SCALE`, VAL
+    `DOT_DIAMETER_PX`): 1.5x would put 53px off screen at the edge position.
+  - `derive_intrial_threshold.py` measures only sound onset -> dot (80/95/99th percentiles), never
+    writes state.
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,
@@ -855,7 +881,8 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     as the stage scripts' rewarded event) and its outcome. The dashboard canvas now keeps the
     figure's full height and scrolls (`_embed_plots_canvas`); squeezed to the window height, the
     checklist rows ran into each other.
-  - **Stages 3-5 stop after 10 response timeouts with no choice between them** (2026-11-18,
+  - **(Until 2026-12-18; now 5 min with no choice, `no_choice_5min`.)** Stages 3-5 stopped after
+  10 response timeouts with no choice between them (2026-11-18,
     `VAR_CONSECUTIVE_NO_RESPONSE_LIMIT`, `SESSION_END_REASON=consecutive_no_responses`). Aborts
     in between neither count nor reset: UM001's first Stage 3 session mixed timeouts with
     aborts once it disengaged, so a strict "in a row" never fired. All stops are listed in

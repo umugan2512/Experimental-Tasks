@@ -3,7 +3,7 @@
 """
 training_protocol.md Revision 2, Stage 3 -- "tone-side association" (new stage, inserted ahead of
 what used to be Stage 3 -- see stage4_clicks_direction.py, pushed up to Stage 4 to make room, and
-stage5_resume_staircases.py, pushed up to Stage 5 and folded into Stage 4 on 2026-12-04).
+stage5_resume_staircases.py, the former Stage 5, merged into Stage 4 on 2026-12-04).
 
 Aim: the click -> side association, from trial 1, with random sides and two temporary aids that
 fade on a fixed schedule (2026-11-11 spec A7; see _wheel_shaping_shared/stage3_scaffold.py). Every
@@ -57,7 +57,7 @@ abort threshold, the dot choice period, reward/error/no-response handling, the
 -6dB click attenuation for the first VAR_CLICK_ATTENUATION_SESSIONS full sessions, calibrated HiFi
 output, camera recording and session-struct export.
 
-The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-5 (2026-11-11 spec A6/B3).
+The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-4 (2026-11-11 spec A6/B3).
 The former within-session cue-duration staircase is gone: it added a second change while
 direction was being learned, and with one-sided clicks it only added same-side clicks. A saved
 'stim_duration_s' other than 0.35s (from that staircase) is registered as
@@ -67,7 +67,7 @@ The ITIs are FIXED from Stage 3 on (2026-11-11 spec A2): correct VAR_ITI_S = 1.5
 leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19). A correct-ITI staircase raised the ITI on
 correct streaks, which cut the reward rate for good performance and shrank the error/correct
 contrast from 2.7x toward 1.33x while direction was being learned. A saved 'iti_s' above 1.5s
-(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-5 no longer write 'iti_s'.
+(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-4 no longer write 'iti_s'.
 
 Hardware/module connection plumbing, thread-inversion render loop, and camera integration are all
 reused as-is from _shared/ and mirror full_protocol_lookback_test.py's already-hardware-validated
@@ -242,12 +242,16 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # warmup excluded,
                                       # see session_trial_count below), same convention as Stage 4
 
-VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
+VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-17'           # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-21'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
                                       # no early-turn guard, white-screen flash on aborts.
+                                      # '2026-12-18': a timeout costs the error ITI; session stops
+                                      # after 5 min with no choice / no trial started.
+                                      # '2026-12-21': the abort flash is off by default and
+                                      # switched on per animal (subject_overrides.abort_flash_on).
                                       # '2026-12-17': a response timeout counts in the Hu debiaser
                                       # as an error on its side
 
@@ -255,7 +259,7 @@ VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10d
                                       # only. Reused from full_protocol_lookback_test.py's own
                                       # hardware-precedented value since the doc's real derivation
                                       # procedure (derive_intrial_threshold.py) only runs at the
-                                      # END of Stage 5. Replace the persisted 'in_trial_threshold_deg'
+                                      # END of Stage 4. Replace the persisted 'in_trial_threshold_deg'
                                       # once that has run at least once for this subject.
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
@@ -327,10 +331,12 @@ VAR_SESSION_CAP_S = 45 * 60          # 45-minute cap, per explicit instruction (
 _, VAR_SESSION_CAP_S = session_csv_parser.compute_remaining_quota(
     os.path.dirname(os.path.abspath(os.getcwd())), os.path.basename(os.path.abspath(os.getcwd())),
     os.path.splitext(os.path.basename(__file__))[0], VAR_SUBJECT_ID, full_cap_s=VAR_SESSION_CAP_S)
-VAR_NO_INIT_TIMEOUT_S = 3 * 60       # ...or 3 continuous minutes with no trial initiated
+VAR_NO_INIT_TIMEOUT_S = 5 * 60       # ...or 5 continuous minutes with no trial initiated (3 min
+                                     # until 2026-12-18, per instruction)
 VAR_CONSECUTIVE_ABORT_LIMIT = 20     # ...or 20 consecutive aborts
-VAR_CONSECUTIVE_NO_RESPONSE_LIMIT = 10   # ...or 10 response timeouts with no choice between
-                                         # them (aborts in between neither count nor reset)
+VAR_NO_CHOICE_TIMEOUT_S = 5 * 60     # ...or 5 minutes since the last L/R choice: timeouts and
+                                     # aborts don't reset it (2026-12-18, per instruction; until
+                                     # then 10 timeouts with no choice between them)
 VAR_SUBCHANCE_BLOCK_SIZE = 20        # ...or sub-chance accuracy across 3 consecutive 20-trial
 VAR_SUBCHANCE_BLOCKS = 3             # blocks at the easiest level (every trial, here)
 
@@ -391,9 +397,10 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own advancement gate (stage3_sessions_history)
     'stage3_progress': dict(stage3_scaffold.DEFAULT_PROGRESS),   # fade step, reserve scaffold, ...
-    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-5
+    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
     'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
                                                # staircase; never written since 2026-11-11
+    'abort_flash_on': None,          # None = not decided yet (subject_overrides.ABORT_FLASH_INITIAL)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
                                       # skipped it (see VAR_QUIESCENCE_S above).
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
@@ -452,9 +459,11 @@ subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)  
 RIGHT_TURN_DEG = subject_overrides.right_turn_threshold(
     VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
 NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG
-# The white-screen flash on a turn before the dot (UM002 has none since 2026-12-17). The abort
+# The white-screen flash on a turn before the dot: off by default since 2026-12-21, switched on
+# per animal (saved 'abort_flash_on'; an override beats it -- UM002 is forced off). The abort
 # itself -- 7s, same side again, SoftCode 4 as the outcome marker -- is the same for every animal.
-ABORT_FLASH_ON = subject_overrides.abort_flash(VAR_SUBJECT_ID)
+ABORT_FLASH_SAVED = subject_overrides.abort_flash_saved_start(VAR_SUBJECT_ID, state.get('abort_flash_on'))
+ABORT_FLASH_ON = subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -516,12 +525,18 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
-if ABORT_FLASH_ON:
-    my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
-else:   # per-animal override: the abort's timing is unchanged, the screen just isn't flashed
-    my_bpod.register_value('ABORT_FLASH_S', 0)
-    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'off')
+# white screen on aborts, no LED; when off the abort's timing is unchanged, the screen just isn't
+# flashed
+my_bpod.register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)
+my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S if ABORT_FLASH_ON else 0)
+if 'abort_flash' in subject_overrides.OVERRIDES.get(VAR_SUBJECT_ID, {}):
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'on' if ABORT_FLASH_ON else 'off')
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
+# A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
+# NoResponse state goes to IncorrectITI.
+my_bpod.register_value('NO_RESPONSE_ITI_S', VAR_INCORRECT_ITI_S)
+my_bpod.register_value('NO_INIT_TIMEOUT_S', VAR_NO_INIT_TIMEOUT_S)
+my_bpod.register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
 if ITI_RESET_FROM_S is not None:
@@ -551,7 +566,7 @@ runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POL
 runner.start()   # starts the rotary's own session-long USB stream (see rotary_stream.py) -- from
                   # here on, never call an ack-reading rotary command directly.
 
-dot = dot_display.create_dot_display()
+dot = dot_display.create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)   # 1.25x (2026-12-21)
 dot.show()
 dot.clear()
 
@@ -564,6 +579,7 @@ my_bpod.register_value('CAMERA_START_TIME', camera.start_time_s)
 my_bpod.register_value('CAMERA_OUTPUT_PATH', camera.output_path)
 my_bpod.register_value('CAMERA_FPS', camera.fps)
 my_bpod.register_value('CAMERA_BACKEND', camera.backend)
+my_bpod.register_value('DOT_DIAMETER_PX', dot_display.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE))
 
 # Geometry-aware gain (same derivation as every other dot-coupled script), signed via
 # rotary_setup.screen_direction_gain() for this rig's confirmed wheel->screen direction.
@@ -642,7 +658,7 @@ total_attempts = 0              # every trial attempt (warmup+main), feeds abort
 total_aborts = 0                # wheel aborts in the cue machine (cue / jitter)
 total_premature = 0             # every premature trial: wheel aborts + pre_dot
 consecutive_aborts = 0          # premature trials in a row (any type)
-consecutive_no_responses = 0
+last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
                                  # accuracy_aos and the sub-chance stop
 choice_trials = []              # every responded trial, for the click-weight regression
@@ -695,13 +711,13 @@ while True:
         session_end_reason = 'cap_90min'   # the label predates the 45-min cap
         break
     if now - last_initiation_time >= VAR_NO_INIT_TIMEOUT_S:
-        session_end_reason = 'no_initiation_3min'
+        session_end_reason = 'no_initiation_5min'
         break
     if consecutive_aborts >= VAR_CONSECUTIVE_ABORT_LIMIT:
         session_end_reason = 'consecutive_aborts'
         break
-    if consecutive_no_responses >= VAR_CONSECUTIVE_NO_RESPONSE_LIMIT:
-        session_end_reason = 'consecutive_no_responses'
+    if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:
+        session_end_reason = 'no_choice_5min'
         break
     if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
         recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
@@ -982,7 +998,8 @@ while True:
         sma.add_state(
             state_name='NoResponse',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            # as costly as an error since 2026-12-18 (per instruction): 'ITI' (1.5s) before
+            state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
             output_actions=stop_on_end)
 
         sma.add_state(
@@ -1223,10 +1240,8 @@ while True:
             runner.register('PREMATURE_TYPE', premature_type)
         else:
             consecutive_aborts = 0
-        if outcome == 'NoResponse':
-            consecutive_no_responses += 1
-        elif outcome in ('Reward', 'NoReward'):
-            consecutive_no_responses = 0
+        if outcome in ('Reward', 'NoReward'):   # a real L/R choice; timeouts/aborts don't count
+            last_choice_time = host_clock.now()
 
         if outcome_state == 'Reward':
             response = side
@@ -1385,6 +1400,16 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+# Abort flash for the next session (2026-12-21): on after a listening session with >= 30% premature;
+# never switched off automatically. Applied to the saved value; an override still beats it.
+_flash_next, _flash_reason = subject_overrides.next_abort_flash(ABORT_FLASH_SAVED, click_criterion_met,
+                                                                premature_rate)
+runner.register('ABORT_FLASH_NEXT', _flash_next)
+runner.register('ABORT_FLASH_REASON', _flash_reason)
+state.set('abort_flash_on', _flash_next)
+if _flash_next != ABORT_FLASH_SAVED:
+    print("Abort flash: switched ON from the next session (click criterion met, premature rate "
+          "{0:.0%} >= 30%)".format(premature_rate), flush=True)
 if RIGHT_TURN_DEG is not None:
     # right turns = responded choices of 'R' (the R-click answer is the turn that moves the dot right)
     _n_resp = len(choice_trials)

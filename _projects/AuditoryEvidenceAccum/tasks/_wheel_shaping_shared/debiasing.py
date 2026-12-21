@@ -1,7 +1,7 @@
 # !/usr/bin/python3
 # -*- coding: utf-8 -*-
 """
-Side debiasing for Stages 3-5: Hu et al. (2009)'s rule (2026-11-11 spec B2), replacing the old
+Side debiasing for Stages 3-4: Hu et al. (2009)'s rule (2026-11-11 spec B2), replacing the old
 "after an error, re-present the same side with probability 0.80" (next_side_after_error()).
 
 Why the old rule went: it does penalise a fixed side bias (an always-right agent earned 29%), but an

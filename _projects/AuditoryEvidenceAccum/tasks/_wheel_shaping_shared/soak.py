@@ -15,8 +15,8 @@ Mouse profile (env vars, all optional):
                     has that guard any more (Stage 3's was removed on 2026-12-16)
   SOAK_TURN_LEAD_S  every turn starts this long before the dot (a slow 100deg/s turn that begins
                     in DotOnsetDelay, crossing the response threshold 0.35s after it began);
-                    Stage 3's stillness check must catch it, so none of them is rewarded
-  SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-4 abort), default 0.03
+                    the stillness check (Stages 3 and 4) must catch it, so none of them is rewarded
+  SOAK_P_CUE_ABORT P(turn during the cue/jitter, Stages 3-4 abort), default 0.03
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
@@ -134,6 +134,7 @@ class Bpod(object):
         start_hw = time.time() - HW0
         t0 = time.time(); T = lambda: time.time() - t0
         names = [s[0] for s in sma.states]; by = {s[0]: s for s in sma.states}
+        MACHINE[0] = by   # mouse_plan looks ahead (SOAK_TURN_LEAD_S: the dot's time from CuePeriod)
         visits = {}; events = {}; hifi_stops = []
         cur = names[0]
         while cur != 'exit':
@@ -204,6 +205,21 @@ def _ev_sign(ev):
     except (IndexError, ValueError):
         return 1
 
+MACHINE = [None]
+
+
+def _start_lead_turn(start_in_s):
+    TURN.clear()
+    TURN.update(pending=True, start=time.time() + max(0.0, start_in_s), sign=None, started=False,
+                deg=40, dur=0.4, cross=0.35, lead=True)
+    def f(t):
+        if time.time() >= TURN['start'] and not TURN['started']:
+            TURN['sign'] = random.choice((-1, 1)); TURN['started'] = True
+            LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], TURN['deg'], TURN['dur'])
+        return None   # movement only: the fake's abort events aren't position-driven
+    return f
+
+
 def mouse_plan(state, conds, timer=None):
     """Returns f(t_in_state) -> event name or None, and moves the wheel accordingly."""
     rot = [e for e in conds if str(e).startswith('RotaryEncoder')]
@@ -223,7 +239,7 @@ def mouse_plan(state, conds, timer=None):
         _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0]
     if state in ('WheelPeriod', 'WheelDotPeriod', 'WheelResponse') and rot:
         # [left, right] by the sign of each event's threshold: conds order puts the REWARDED one
-        # first in Stages 3-5, and the asymmetric threshold uses different events per side.
+        # first in Stages 3-4, and the asymmetric threshold uses different events per side.
         # Stage 3 since 2026-12-16: WheelDotPeriod is a 150ms guard (both crossings -> EarlyTurn)
         # and WheelResponse the rest of the window, so one turn is planned at WheelDotPeriod and
         # carried into WheelResponse (TURN). SOAK_P_EARLY_TURN: P(the turn crosses inside the guard).
@@ -272,19 +288,21 @@ def mouse_plan(state, conds, timer=None):
                 return lr[0] if TURN['sign'] < 0 else lr[1]
             return None
         return f
-    if state == 'DotOnsetDelay' and os.environ.get('SOAK_TURN_LEAD_S'):
-        # the dot comes ~FAKE_DOT_LAG_S after DotOnsetDelay ends (choice-machine start + paint)
+    if state in ('CuePeriod', 'DotOnsetDelay') and os.environ.get('SOAK_TURN_LEAD_S'):
+        # the dot comes ~FAKE_DOT_LAG_S after DotOnsetDelay ends (choice-machine start + paint).
+        # Scheduled from CuePeriod (2026-12-18), so a lead longer than the jitter still starts the
+        # turn exactly `lead` before the dot (from DotOnsetDelay it was clamped to the jitter: a
+        # 0.05s jitter gave a ~35ms lead, not 70ms); DotOnsetDelay keeps a turn already planned.
         lead = float(os.environ['SOAK_TURN_LEAD_S'])
-        TURN.clear()
-        TURN.update(pending=True, start=time.time() + max(0.0, (timer or 0.0) + FAKE_DOT_LAG_S - lead),
-                    sign=None, started=False, deg=40, dur=0.4, cross=0.35, lead=True)
-        def f(t):
-            if time.time() >= TURN['start'] and not TURN['started']:
-                TURN['sign'] = random.choice((-1, 1)); TURN['started'] = True
-                LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], TURN['deg'], TURN['dur'])
-            return None   # movement only: the fake's abort events aren't position-driven
-        return f
-    if state in ('CuePeriod', 'DelayPeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+        by = MACHINE[0] or {}
+        if state == 'CuePeriod' and 'DotOnsetDelay' in by:
+            return _start_lead_turn((timer or 0.0) + by['DotOnsetDelay'][1] + FAKE_DOT_LAG_S - lead)
+        if state == 'DotOnsetDelay' and TURN.get('lead') and TURN.get('pending') and not TURN.get('started'):
+            return _start_lead_turn(TURN['start'] - time.time())
+        if state == 'DotOnsetDelay' and not (TURN.get('lead') and TURN.get('pending')):
+            return _start_lead_turn((timer or 0.0) + FAKE_DOT_LAG_S - lead)
+        return lambda t: None
+    if state in ('CuePeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
         return lambda t: rot[-1] if t > 0.05 else None
     if state in ('Reward', 'Consumption') :
         return lambda t: 'Port1In' if random.random() < 0.002 else None

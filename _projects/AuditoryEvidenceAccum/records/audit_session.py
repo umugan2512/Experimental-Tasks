@@ -41,7 +41,7 @@ BUDGET = {
 }
 
 # Per-trial threshold VALs whose change means the stage re-set the rotary thresholds inside
-# stream.paused() before that trial -- a new module-clock epoch (Stage 2, Stage 5)
+# stream.paused() before that trial -- a new module-clock epoch (Stage 2, Stage 4)
 _STREAM_PAUSE_KEYS = ('THRESHOLD_DEG', 'RESPONSE_THRESHOLD_DEG')
 _EPOCH_SETTLE_S = 1.0     # skip each epoch's first second (its offset re-anchor transient)
 
@@ -89,7 +89,7 @@ def parse(folder):
 
 def _anchor(trial):
     """ Host time a Bpod machine was RUN: SM_RUN_TIME (choice/single machines) or SM_SEND_TIME
-    (Stage 3-5 cue machines). """
+    (Stage 3-4 cue machines). """
     for key in ('SM_RUN_TIME', 'SM_SEND_TIME'):
         v = _val(trial, key)
         if v is not None:
@@ -394,7 +394,7 @@ def audit(folder):
         BUDGET['render_frame_max_ms']), BUDGET['render_frame_max_ms'], 'max')
     budget_check('INTER_TRIAL_GAP_MS', 'between-machine gap < {0:.0f}ms'.format(
         BUDGET['inter_trial_gap_max_ms']), BUDGET['inter_trial_gap_max_ms'], 'max')
-    budget_check('CUE_TO_CHOICE_GAP_MS', 'cue->choice machine gap < {0:.0f}ms (Stage 3-5)'.format(
+    budget_check('CUE_TO_CHOICE_GAP_MS', 'cue->choice machine gap < {0:.0f}ms (Stage 3-4)'.format(
         BUDGET['inter_trial_gap_max_ms']), BUDGET['inter_trial_gap_max_ms'], 'max')
     # Host-side reader pauses: reported, not judged (see the module-clock check above).
     reader = [(i, x) for i, x in enumerate((_val(t, 'STREAM_MAX_READ_GAP_MS') for t in trials), 1)

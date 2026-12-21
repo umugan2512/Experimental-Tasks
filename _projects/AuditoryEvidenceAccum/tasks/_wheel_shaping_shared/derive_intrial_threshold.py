@@ -1,23 +1,24 @@
 # !/usr/bin/python3
 # -*- coding: utf-8 -*-
 """
-Offline analysis tool (no hardware, no live Bpod connection) that derives the in-trial abort
-threshold for Stage 5+ from a completed Stage 4 session, per training_protocol.md Revision 2
-SS1.5: "The in-trial threshold is a procedure, not a number. Derive at Stage 4, re-derive at the
-start of Stage 5, and re-derive whenever the abort rate exceeds the stage ceiling." -- fixed wheel
-excursions over 2.75s windows, taken at the 80th percentile.
+Offline analysis tool (no hardware, no live Bpod connection): how far the wheel moves between sound
+onset and the dot, on trials that reached the dot -- the movement the in-trial (cue-abort) limit has
+to tolerate. training_protocol.md Revision 2 SS1.5: "The in-trial threshold is a procedure, not a
+number. Derive at Stage 4, re-derive at the start of the next stage, and re-derive whenever the
+abort rate exceeds the stage ceiling."
 
-Run manually by the experimenter after a session (this is NOT called automatically from any task
-script -- Stage 5 itself doesn't exist yet in this codebase, so there is nowhere for a live task to
-consume the result; the derived value is meant to be hand-entered into a future Stage 5 script's
-own VAR_CUE_ABORT_THRESHOLD_DEG once that exists):
+Since 2026-12-18 (stage_renumbering_and_timing spec, Part 4 item 7) it measures ONLY the cue window:
+for each trial that reached the dot, the largest |wheel position - position at sound onset| from
+CUE_ONSET_TIME to DOT_ONSET_TIME. The old procedure (sliding 2.75s windows over the whole session,
+compute_window_excursions(), kept for the suite) took in every ITI, outcome and turn, and returned
+147-211deg instead of ~10deg; it must not be used to set a limit.
 
-    python derive_intrial_threshold.py <session.csv> [--window-s 2.75] [--percentile 80]
+Positions stay in the rotary's +-180deg range: each sample step is folded into +-180 (as Stage 3's
+stillness check), and a rotary re-zero inside the window (the choice machine's start re-zeros it,
+SM_RUN_TIME) continues from the new zero. Prints the 80th, 95th and 99th percentiles; it never
+writes anything into a subject's state -- hand-enter a value only after looking at them:
 
-Depends on session_csv_parser.py's STREAM_KEYS fix (WHEEL_POS retained as a full per-sample list,
-not just the last sample per trial) -- run against a session recorded AFTER that fix landed; an
-older session CSV predating it will only have one WHEEL_POS sample per trial and produce a
-meaninglessly small/noisy excursion distribution.
+    python derive_intrial_threshold.py <session.csv> [<session.csv> ...]
 """
 import argparse
 import sys
@@ -36,8 +37,8 @@ def _unwrap_deg(pos_array):
 
 # Each entry is a GROUP of keys whose values together mark every reset; groups are tried in order
 # and the first that yields anything wins. Stream-mode sessions (2026-10-22 on) re-zero the rotary
-# right before EVERY Bpod RUN, logged as SM_RUN_TIME (and, for stage3-5's cue machine,
-# SM_SEND_TIME) -- so both together are the reset times. Older stage3-5 sessions logged only
+# right before EVERY Bpod RUN, logged as SM_RUN_TIME (and, for stage3-4's cue machine,
+# SM_SEND_TIME) -- so both together are the reset times. Older stage3-4 sessions logged only
 # SM_SEND_TIME, older stage1/2 only TRIAL_START.
 ANCHOR_KEYS = (('SM_RUN_TIME', 'SM_SEND_TIME'), ('TRIAL_START',))
 
@@ -142,10 +143,82 @@ def compute_window_excursions(times, positions, window_s):
     return excursions
 
 
+CUE_WINDOW_PERCENTILES = (80, 95, 99)
+
+
+def _fold180(d):
+    return (d + 180.0) % 360.0 - 180.0
+
+
+def _scalar(v):
+    try:
+        return float(v[-1]) if isinstance(v, list) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def cue_window_excursions(trials, max_window_s=3.0):
+    """ One value per trial that reached the dot: max |position - position at sound onset| (deg)
+    between CUE_ONSET_TIME and DOT_ONSET_TIME (session-elapsed seconds, the WHEEL_POS basis).
+    A trial's sound onset is the last CUE_ONSET_TIME before its DOT_ONSET_TIME (the cue and choice
+    machines are separate parsed trials); pairs further apart than max_window_s are dropped. Rotary
+    re-zeros (SM_RUN_TIME / SM_SEND_TIME anchors) restart the position at 0, so the displacement
+    carries on from the new zero instead of jumping. """
+    samples = []
+    for trial in trials:
+        for raw in trial['vals'].get('WHEEL_POS', []):
+            parts = raw.split(',')
+            samples.append((float(parts[0]), float(parts[1])))
+    samples.sort()
+    if not samples:
+        return []
+    times = np.asarray([t for t, _ in samples])
+    positions = np.asarray([p for _, p in samples])
+    anchors, _ = _trial_anchors(trials)
+    anchors = np.asarray(anchors)
+
+    windows = []
+    cue_t = None
+    for trial in trials:
+        v = _scalar(trial['vals'].get('CUE_ONSET_TIME'))
+        if v is not None:
+            cue_t = v
+        dot_t = _scalar(trial['vals'].get('DOT_ONSET_TIME'))
+        if dot_t is not None and cue_t is not None and 0 < dot_t - cue_t <= max_window_s:
+            windows.append((cue_t, dot_t))
+            cue_t = None
+
+    out = []
+    for cue_t, dot_t in windows:
+        i0 = int(np.searchsorted(times, cue_t, side='right')) - 1   # last sample at/before onset
+        i1 = int(np.searchsorted(times, dot_t, side='right'))
+        if i0 < 0 or i1 - i0 < 1:
+            continue
+        disp, prev_p, prev_t, worst = 0.0, positions[i0], times[i0], 0.0
+        for k in range(i0 + 1, i1):
+            t, p = times[k], positions[k]
+            reset = len(anchors) and np.any((anchors > prev_t) & (anchors <= t))
+            disp += _fold180(p - (0.0 if reset else prev_p))
+            worst = max(worst, abs(disp))
+            prev_p, prev_t = p, t
+        out.append(worst)
+    return out
+
+
+def derive_cue_window(session_csv_path, percentiles=CUE_WINDOW_PERCENTILES):
+    """ (percentile -> deg, n_trials) over cue_window_excursions(). Never writes state. """
+    _info, _session_vals, trials = session_csv_parser.parse_session_csv(session_csv_path)
+    exc = cue_window_excursions(trials)
+    if not exc:
+        raise ValueError("No trial in {0} has both CUE_ONSET_TIME and DOT_ONSET_TIME with wheel "
+                         "samples between them.".format(session_csv_path))
+    return {p: float(np.percentile(exc, p)) for p in percentiles}, len(exc)
+
+
 def derive_intrial_threshold(session_csv_path, window_s=2.75, percentile=80):
-    """ Reads session_csv_path, returns (threshold_deg, n_samples, n_windows) -- threshold_deg is
-    the `percentile`-th percentile of the sliding-window excursion distribution, the actual value
-    to use as a future Stage 5's starting in-trial abort threshold. Raises ValueError if the
+    """ OLD whole-session procedure (2.75s windows), kept only for the suite: it returns 147-211deg
+    on real sessions and must NOT be used to set a limit -- use derive_cue_window(). Reads
+    session_csv_path, returns (threshold_deg, n_samples, n_windows). Raises ValueError if the
     session has no WHEEL_POS data at all (e.g. recorded before the STREAM_KEYS fix, or a
     zero-trial session). """
     _info, _session_vals, trials = session_csv_parser.parse_session_csv(session_csv_path)
@@ -163,25 +236,13 @@ def derive_intrial_threshold(session_csv_path, window_s=2.75, percentile=80):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('session_csv', help="Path to a Stage 4 session's own CSV.")
-    parser.add_argument('--window-s', type=float, default=2.75,
-                         help="Sliding-window length in seconds (default: 2.75, per "
-                              "training_protocol.md SS1.5).")
-    parser.add_argument('--percentile', type=float, default=80,
-                         help="Percentile of the excursion distribution to use (default: 80).")
+    parser.add_argument('session_csv', nargs='+', help="Stage 3/4 session CSV(s).")
     args = parser.parse_args()
-
-    threshold_deg, n_samples, n_windows = derive_intrial_threshold(
-        args.session_csv, window_s=args.window_s, percentile=args.percentile)
-
-    print("Session: {0}".format(args.session_csv))
-    print("WHEEL_POS samples: {0}, sliding windows ({1}s each): {2}".format(
-        n_samples, args.window_s, n_windows))
-    print("Derived in-trial threshold ({0:.0f}th percentile of {1}s-window excursion): "
-          "{2:.2f}deg".format(args.percentile, args.window_s, threshold_deg))
-    print()
-    print("Hand-enter this value as the starting VAR_CUE_ABORT_THRESHOLD_DEG for this subject's "
-          "next stage.")
+    for path in args.session_csv:
+        pct, n = derive_cue_window(path)
+        print("{0}: {1} trials that reached the dot; wheel movement from sound onset to the dot: "
+              "{2}".format(path, n, ', '.join('{0}th {1:.1f}deg'.format(p, v) for p, v in sorted(pct.items()))))
+    print("Nothing was written to any subject's state; enter a cue-abort limit by hand if wanted.")
 
 
 if __name__ == '__main__':
