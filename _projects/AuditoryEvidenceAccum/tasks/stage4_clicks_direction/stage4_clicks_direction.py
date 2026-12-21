@@ -392,6 +392,29 @@ threshold_obj = staircase.ThresholdStaircase(
     ceiling=staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
     step_down=False)
 VAR_RESPONSE_THRESHOLD_DEG = threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG   # at start
+
+# Start-up safety (2026-12-18, D4/D7), before anything connects to Bpod. The threshold never steps
+# down in Stage 4, so a subject must arrive with a sensible one; at 0 the dot gain divides by zero.
+VAR_MIN_START_THRESHOLD_FRACTION = 0.50
+VAR_MIN_START_THRESHOLD_DEG = 20.0
+if (threshold_obj.current_fraction < VAR_MIN_START_THRESHOLD_FRACTION - 1e-9
+        or VAR_RESPONSE_THRESHOLD_DEG < VAR_MIN_START_THRESHOLD_DEG - 1e-9):
+    print("STAGE 4 NOT STARTED: {0}'s saved turn threshold is {1:.3f} of final ({2:.1f}deg); Stage 4 "
+          "needs at least {3:.2f} and {4:.0f}deg, because its threshold only ever rises. Check "
+          "subjects/{0}/wheel_shaping_state.json ('threshold_fraction').".format(
+              VAR_SUBJECT_ID, threshold_obj.current_fraction, VAR_RESPONSE_THRESHOLD_DEG,
+              VAR_MIN_START_THRESHOLD_FRACTION, VAR_MIN_START_THRESHOLD_DEG), flush=True)
+    sys.exit(1)
+# A per-animal right-turn threshold (subject_overrides.py, Stage 3 only) that hasn't grown back to
+# the normal threshold yet: Stage 4 has no asymmetric threshold, so the animal isn't ready.
+_right_turn_override = subject_overrides.right_turn_threshold(
+    VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
+if _right_turn_override is not None:
+    print("STAGE 4 NOT STARTED: {0} still has its Stage 3 right-turn threshold override active "
+          "({1:.1f}deg vs the normal {2:.1f}deg, subject_overrides.py). Keep it in Stage 3 until "
+          "that has grown to the normal threshold.".format(
+              VAR_SUBJECT_ID, _right_turn_override, VAR_RESPONSE_THRESHOLD_DEG), flush=True)
+    sys.exit(1)
 VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 

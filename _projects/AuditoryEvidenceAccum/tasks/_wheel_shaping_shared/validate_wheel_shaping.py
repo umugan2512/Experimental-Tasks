@@ -3103,6 +3103,15 @@ checks43['threshold_only_rises'] = (
     and abs(_ts2.current_fraction - 0.4) < 1e-9 and abs(_ts2b.current_fraction - 1.0) < 1e-9)
 print("  D4: 200 failures leave 0.80; 20 responses -> 0.90; never past 0.90; a 1.0 start kept; "
       "Stage 2 unchanged: {0}".format(checks43['threshold_only_rises']))
+_s4src43 = stage_source(4)
+_bpod43 = _s4src43.find('my_bpod = Bpod()')
+_starts43 = [i for i in (_s4src43.find('VAR_MIN_START_THRESHOLD_FRACTION = 0.50'),
+                         _s4src43.find('VAR_MIN_START_THRESHOLD_DEG = 20.0'),
+                         _s4src43.find('_right_turn_override = subject_overrides.right_turn_threshold('))]
+checks43['startup_checks'] = (_bpod43 > 0 and all(0 < i < _bpod43 for i in _starts43)
+                              and _s4src43.count('sys.exit(1)') >= 2)
+print("  D4/D7: threshold < 0.50 / 20deg and an active right-turn override stop Stage 4 before "
+      "Bpod: {0}".format(checks43['startup_checks']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 
