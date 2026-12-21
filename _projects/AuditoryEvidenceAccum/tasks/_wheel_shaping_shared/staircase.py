@@ -403,7 +403,9 @@ def stage4_gates_met(accuracy_aos, abort_rate, trial_count, trial_count_gate=200
     finishes Stage 4 on the first session that meets these (since 2026-12-04; it was three
     consecutive sessions). accuracy_aos/abort_rate must already exclude warmup/repeat trials (see
     stage4_clicks_direction.py's own trial classification) -- this function trusts its inputs,
-    it doesn't re-derive them from raw trial data.
+    it doesn't re-derive them from raw trial data. Since 2026-12-18 (D3) Stage 4 passes its
+    premature rate on main trials (PREMATURE_RATE_MAIN: cue/jitter aborts + pre_dot turns over
+    main-trial attempts) as abort_rate.
     Since 2026-11-11 (spec A7) the session must also meet the click-weight criterion
     (choice_regression.py): accuracy alone can't show the animal is using the clicks.
     Since 2026-12-04 (former Stage 5 merged in) both staircases must also be at their finals: response

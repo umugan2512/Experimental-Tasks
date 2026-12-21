@@ -93,7 +93,8 @@ import choice_regression
 import click_train_v2 as click_train
 import subject_overrides
 from wheel_shaping_plots import WheelShapingPlots
-from bpod_trial_helpers import TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN
+from bpod_trial_helpers import (TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN,
+                                PC_EVENT_NOT_STILL)
 from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
 import host_clock
 import rotary_setup
@@ -221,6 +222,9 @@ VAR_QUIESCENCE_S = 0.1               # FIXED fallback only -- used unless 'quies
                                       # uninterrupted instead (see the trial loop below).
 VAR_STEADY_THRESHOLD_DEG = 4         # IBL convention, same as every other task -- hold-still deadzone
 VAR_RESPONSE_TIMEOUT_S = 5.0         # doc's own epoch table: response window <=5s
+VAR_PRE_DOT_STILL_DEG = 2.0          # as Stage 3 (2026-12-18, ported): when DotOn asks for the dot, the
+VAR_PRE_DOT_STILL_WINDOW_S = 0.1     # wheel must have moved <= 2deg over the last 100ms, else no dot
+                                      # and the trial is premature ('pre_dot', PC_NotStill)
 
 VAR_THRESHOLD_FINAL_DEG = 35         # matches this project's established final-task convention
 VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per explicit
@@ -345,6 +349,14 @@ VAR_PUNISH_FLASH = False             # no punishment flash since 2026-12-04, sam
                                       # AbortPunish/ErrorPunish stay as 0s states sending
                                       # SOFTCODE_PUNISH: the outcome marker the next trial's audio
                                       # upload waits for.
+# Aborts and premature turns (every turn before the dot) as in Stage 3 (2026-12-18, ported): their own
+# SoftCode, which is also the abort's outcome marker for the next trial's audio upload; the flash
+# state lasts VAR_ABORT_FLASH_S inside the abort's VAR_INCORRECT_ITI_S, whether or not the screen
+# actually flashes (ABORT_FLASH_ON). Errors stay dark (VAR_PUNISH_FLASH).
+SOFTCODE_ABORT_FLASH = 4
+VAR_ABORT_FLASH_S = 0.1
+ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]
+ABORT_FLASH_ON = False   # Stage 4 had no abort flash; set per animal from 2026-12-21 (see below)
 PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
 PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
@@ -474,8 +486,8 @@ my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
 lick_input.register_lick_input(my_bpod)   # LICK_INPUT=Port1 (logged names), LICK_INPUT_PHYSICAL
-my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0}'.format(
-    'PunishFlash' if VAR_PUNISH_FLASH else 'ErrorOrAbort'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
+my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0},4=AbortFlash'.format(
+    'PunishFlash' if VAR_PUNISH_FLASH else 'Error'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
 # What compute_remaining_quota() found at startup (an interrupted-and-restarted bout shortens this
 # session's quota) -- registered so a surprisingly short session is traceable to its cause.
 my_bpod.register_value('QUOTA_REDUCED_BY', session_csv_parser.LAST_QUOTA_INFO.get('used_trials', 0))
@@ -484,6 +496,7 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S if ABORT_FLASH_ON else 0)   # 0 = no flash
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 # A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
 # NoResponse state goes to IncorrectITI.
@@ -575,8 +588,11 @@ last_initiation_time = session_start_time
 session_reward_count = 0
 session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVANCE
 total_attempts = 0              # every trial attempt (warmup+main+repeat), feeds abort_rate
-total_aborts = 0
-consecutive_aborts = 0
+total_aborts = 0                # wheel aborts in the cue machine
+total_premature = 0             # every premature trial: wheel aborts + pre_dot
+main_attempts = 0               # main-trial attempts (no warm-up, no repeats), for the D3 gate
+main_premature = 0              # ...and how many of them were premature
+consecutive_aborts = 0          # premature trials in a row (any type)
 last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
 main_trial_correct = []         # bools, MAIN trials only -- feeds accuracy_aos + sub-chance check
 warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WARMUP_EXIT_ACCURACY,
@@ -742,6 +758,7 @@ while True:
         delay_duration_this_trial = random.uniform(VAR_DELAY_DURATION_MIN_S,
                                                      VAR_DELAY_DURATION_MAX_S)
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
+        abort_iti_after_flash_s = abort_timeout_this_trial - VAR_ABORT_FLASH_S   # flash + this = 7s
         # J1 is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay), so the wheel
         # must stay within the cue-abort tolerance right up to the moment the dot appears -- the
         # dot itself appears the instant `sma`'s first state (WheelDotPeriod) is entered, signalled
@@ -803,13 +820,13 @@ while True:
         # a hardware signal, instead of the render loop's own threshold comparison.
         cue_sma.add_state(
             state_name='AbortPunish',
-            state_timer=PUNISH_STATE_S,
+            state_timer=VAR_ABORT_FLASH_S,
             state_change_conditions={Bpod.Events.Tup: 'AbortITI'},
-            output_actions=PUNISH_OUTPUTS)
+            output_actions=ABORT_PUNISH_OUTPUTS)
 
         cue_sma.add_state(
             state_name='AbortITI',
-            state_timer=abort_timeout_this_trial,
+            state_timer=abort_iti_after_flash_s,
             state_change_conditions={Bpod.Events.Tup: 'exit'},
             output_actions=[])
 
@@ -833,14 +850,20 @@ while True:
         sma = StateMachine(my_bpod)
 
         # The choice window opens only once the PC confirms the dot is painted (same handshake as
-        # Stage 1/2); a turn before that ends the trial as MovedBeforeDot.
+        # Stage 1/2). As Stage 3 (ported 2026-12-18): the PC first checks the wheel was still over
+        # the last 100ms (PC_NotStill if not), and a turn before the dot -- the 10deg abort or the
+        # response threshold crossed in DotOn -- ends the trial as MovedBeforeDot, a premature
+        # trial that costs the same as an abort. No early-turn guard: the dot is the go cue.
         sma.add_state(
             state_name='DotOn',
             state_timer=VAR_DOT_HANDSHAKE_TIMEOUT_S,
             state_change_conditions={
                 PC_EVENT_DOT_SHOWN: 'WheelDotPeriod',
+                PC_EVENT_NOT_STILL: 'MovedBeforeDot',   # the PC's stillness check failed
                 rewarded_event: 'MovedBeforeDot',
                 unrewarded_event: 'MovedBeforeDot',
+                wheel_abort_event_neg: 'MovedBeforeDot',
+                wheel_abort_event_pos: 'MovedBeforeDot',
                 Bpod.Events.Tup: 'DotTimeout',
             },
             output_actions=[('SoftCode', SOFTCODE_DOT_ON)])
@@ -848,7 +871,19 @@ while True:
         sma.add_state(
             state_name='MovedBeforeDot',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
+            output_actions=[])
+
+        sma.add_state(
+            state_name='PrematurePunish',
+            state_timer=VAR_ABORT_FLASH_S,
+            state_change_conditions={Bpod.Events.Tup: 'PrematureITI'},
+            output_actions=ABORT_PUNISH_OUTPUTS)
+
+        sma.add_state(
+            state_name='PrematureITI',
+            state_timer=abort_iti_after_flash_s,
+            state_change_conditions={Bpod.Events.Tup: 'exit'},
             output_actions=[])
 
         sma.add_state(
@@ -996,18 +1031,23 @@ while True:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
         next_audio.prepare_after_outcome(
             _make_trial_audio,
-            lambda: outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
-                                    SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S),
+            # An abort (AbortPunish / PrematurePunish) is marked by SOFTCODE_ABORT_FLASH, which
+            # outcome_reached() doesn't know about.
+            lambda: (outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
+                                     SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S)
+                     or runner.softcode_seen(SOFTCODE_ABORT_FLASH) is not None),
             decision_done)
 
         render = run_trial_render_loop(
             runner, dot, camera, decision_done, cur_response_threshold_deg, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_PUNISH if VAR_PUNISH_FLASH else None,
-            punish_flash_s=VAR_ERROR_FLASH_S,
+            # aborts only; errors don't flash. None = no flash
+            punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None,
+            punish_flash_s=VAR_ABORT_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
-            quiescence_gate=audio_uploaded)
+            quiescence_gate=audio_uploaded,
+            still_check_deg=VAR_PRE_DOT_STILL_DEG, still_check_window_s=VAR_PRE_DOT_STILL_WINDOW_S)
         n_breaks = runner.quiescence_breaks
         last_initiation_time = host_clock.now()
         if quiescence_unlocked:
@@ -1054,9 +1094,14 @@ while True:
         cue_lick_times_abs = cue_result['lick_times_abs']
 
         total_attempts += 1
+        if trial_type == 'main':
+            main_attempts += 1
 
         if aborted:
             total_aborts += 1
+            total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
             abort_epoch = 'delay' if was_visited(cue_visited, 'DelayPeriod') else 'cue'
@@ -1065,6 +1110,7 @@ while True:
                 click_stop_s = abort_time_abs - (cue_audio['t'] + click_train.CLICK_START_OFFSET_S)
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
+            runner.register('PREMATURE_TYPE', abort_epoch)
             # 'INCLUDED' means: did this trial produce a genuine L/R response (Reward or
             # ErrorConsumption)? False here (and for NoResponse) -- analysis applies its own
             # filters downstream, this is not a second, redundant filter.
@@ -1088,8 +1134,6 @@ while True:
                                    click_times_r=trial_clicks['right_times'],
                                    click_stop_s=click_stop_s)
             continue
-
-        consecutive_aborts = 0
 
         if not decision_result.get('ran', False):
             print("Bpod stopped running trials (Stop/Kill) -- ending session early after trial "
@@ -1121,6 +1165,22 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
+        if render['pre_dot_movement_deg'] is not None:   # the stillness check ran (DotOn reached)
+            runner.register('PRE_DOT_MOVEMENT_DEG', round(render['pre_dot_movement_deg'], 2))
+        # Premature trials in the choice machine (as Stage 3): same cost as an abort (7s, the same
+        # side re-offered, counted toward consecutive aborts); not choices, so not in the debiaser,
+        # the regression or accuracy.
+        premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
+        if premature_type is not None:
+            total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
+            consecutive_aborts += 1
+            pending_repeat = True
+            repeat_side = side
+            runner.register('PREMATURE_TYPE', premature_type)
+        else:
+            consecutive_aborts = 0
         if outcome in ('Reward', 'NoReward'):   # a real L/R choice; timeouts/aborts don't count
             last_choice_time = host_clock.now()
 
@@ -1238,7 +1298,15 @@ print("Session ending: {0}".format(session_end_reason or 'Stop/Kill/crash (see l
 
 accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
                 if main_trial_correct else 0.0)
-abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0
+abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
+# Premature = every turn before the dot (cue/jitter wheel aborts + pre_dot), as Stage 3.
+# PREMATURE_RATE: all attempts (Stage 3's meaning); PREMATURE_RATE_MAIN: main-trial attempts only
+# (no warm-up, no repeats) -- the gate's figure (D3, 2026-12-18).
+premature_rate = (total_premature / float(total_attempts)) if total_attempts else 0.0
+premature_rate_main = (main_premature / float(main_attempts)) if main_attempts else 0.0
+runner.register('PREMATURE_RATE', round(premature_rate, 4))
+runner.register('PREMATURE_RATE_MAIN', round(premature_rate_main, 4))
+runner.register('MAIN_ATTEMPTS', main_attempts)
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
 click_fit = choice_regression.fit_choice_regression(choice_trials)
@@ -1252,7 +1320,7 @@ if click_fit:
 runner.register('CLICK_CRITERION_MET', click_criterion_met)
 
 this_session_gates_met = staircase.stage4_gates_met(
-    accuracy_aos, abort_rate, session_trial_count, trial_count_gate=VAR_TRIAL_COUNT_ADVANCE,
+    accuracy_aos, premature_rate_main, session_trial_count, trial_count_gate=VAR_TRIAL_COUNT_ADVANCE,
     click_criterion_met=click_criterion_met,
     response_threshold_fraction=threshold_obj.current_fraction,
     quiescence_s=quiescence_obj.current_s if quiescence_unlocked else None)
@@ -1279,8 +1347,10 @@ if quiescence_unlocked:
 state.set('hu_debias_history', debiaser.history())
 state.save()
 
-print("Session: {0} main trials, accuracy(AOS)={1:.1%}, abort_rate={2:.1%}, gates_met={3}".format(
-    session_trial_count, accuracy_aos, abort_rate, this_session_gates_met), flush=True)
+print("Session: {0} main trials, accuracy(AOS)={1:.1%}, premature rate={2:.1%} on main trials "
+      "({3:.1%} on all attempts; wheel aborts {4:.1%}), gates_met={5}".format(
+          session_trial_count, accuracy_aos, premature_rate_main, premature_rate, abort_rate,
+          this_session_gates_met), flush=True)
 print("Response threshold {0:.1f}deg = {1:.0%} of final (target {2:.0%}); hold scale {3}".format(
     threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG, threshold_obj.current_fraction,
     staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
