@@ -247,7 +247,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
                                       # Staircasing of the hold-to-initiate duration then begins
                                       # the NEXT session (not this one) -- see the trial loop and
                                       # session-end bookkeeping below. Carried forward unchanged by
-                                      # Stage 3/4 once set; Stage 5 never re-touches it.
+                                      # Stage 3/4 once set; the former Stage 5 never re-touched it.
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
     'quiescence_consecutive_successes': 0,
     'quiescence_consecutive_failures': 0,
@@ -396,7 +396,7 @@ runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POL
 runner.start()   # starts the rotary's own session-long USB stream (see rotary_stream.py) -- from
                   # here on, never call an ack-reading rotary command directly.
 
-dot = dot_display.create_dot_display()
+dot = dot_display.create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)   # 1.25x (2026-12-21)
 dot.show()
 dot.clear()
 
@@ -409,6 +409,7 @@ my_bpod.register_value('CAMERA_START_TIME', camera.start_time_s)
 my_bpod.register_value('CAMERA_OUTPUT_PATH', camera.output_path)
 my_bpod.register_value('CAMERA_FPS', camera.fps)
 my_bpod.register_value('CAMERA_BACKEND', camera.backend)
+my_bpod.register_value('DOT_DIAMETER_PX', dot_display.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE))
 
 # rotary_setup.screen_direction_gain() applies this rig's confirmed wheel->screen sign correction
 # (see rotary_setup.py's WHEEL_TO_SCREEN_SIGN) -- previously missing here, unlike every other
@@ -667,7 +668,7 @@ for trial in range(1, VAR_MAX_TRIALS + 1):
 
         # Per explicit instruction: a genuine movement counts toward the qualifying/session-cap
         # threshold even if reward was withheld (debiasing) -- only a true NoMovement trial (no
-        # response at all) is excluded, same "disengagement vs. genuine attempt" line Stage 3/4/5
+        # response at all) is excluded, same "disengagement vs. genuine attempt" line Stage 3/4
         # already draw via their own trial_type=='main' and correct is not None gate. A trial that
         # ended before the dot (MovedBeforeDot/DotTimeout) never offered a response window, so it
         # is no movement-threshold staircase outcome either way -- but it IS a failed hold.
