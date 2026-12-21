@@ -245,11 +245,13 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-18'           # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-21'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
                                       # no early-turn guard, white-screen flash on aborts.
                                       # '2026-12-18': a timeout costs the error ITI; session stops
                                       # after 5 min with no choice / no trial started.
+                                      # '2026-12-21': the abort flash is off by default and
+                                      # switched on per animal (subject_overrides.abort_flash_on).
                                       # '2026-12-17': a response timeout counts in the Hu debiaser
                                       # as an error on its side
 
@@ -398,6 +400,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
     'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
                                                # staircase; never written since 2026-11-11
+    'abort_flash_on': None,          # None = not decided yet (subject_overrides.ABORT_FLASH_INITIAL)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
                                       # skipped it (see VAR_QUIESCENCE_S above).
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
@@ -456,9 +459,11 @@ subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)  
 RIGHT_TURN_DEG = subject_overrides.right_turn_threshold(
     VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
 NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG
-# The white-screen flash on a turn before the dot (UM002 has none since 2026-12-17). The abort
+# The white-screen flash on a turn before the dot: off by default since 2026-12-21, switched on
+# per animal (saved 'abort_flash_on'; an override beats it -- UM002 is forced off). The abort
 # itself -- 7s, same side again, SoftCode 4 as the outcome marker -- is the same for every animal.
-ABORT_FLASH_ON = subject_overrides.abort_flash(VAR_SUBJECT_ID)
+ABORT_FLASH_SAVED = subject_overrides.abort_flash_saved_start(VAR_SUBJECT_ID, state.get('abort_flash_on'))
+ABORT_FLASH_ON = subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -520,11 +525,12 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
-if ABORT_FLASH_ON:
-    my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S)   # white screen on aborts, no LED
-else:   # per-animal override: the abort's timing is unchanged, the screen just isn't flashed
-    my_bpod.register_value('ABORT_FLASH_S', 0)
-    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'off')
+# white screen on aborts, no LED; when off the abort's timing is unchanged, the screen just isn't
+# flashed
+my_bpod.register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)
+my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S if ABORT_FLASH_ON else 0)
+if 'abort_flash' in subject_overrides.OVERRIDES.get(VAR_SUBJECT_ID, {}):
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'on' if ABORT_FLASH_ON else 'off')
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 # A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
 # NoResponse state goes to IncorrectITI.
@@ -1393,6 +1399,16 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+# Abort flash for the next session (2026-12-21): on after a listening session with >= 30% premature;
+# never switched off automatically. Applied to the saved value; an override still beats it.
+_flash_next, _flash_reason = subject_overrides.next_abort_flash(ABORT_FLASH_SAVED, click_criterion_met,
+                                                                premature_rate)
+runner.register('ABORT_FLASH_NEXT', _flash_next)
+runner.register('ABORT_FLASH_REASON', _flash_reason)
+state.set('abort_flash_on', _flash_next)
+if _flash_next != ABORT_FLASH_SAVED:
+    print("Abort flash: switched ON from the next session (click criterion met, premature rate "
+          "{0:.0%} >= 30%)".format(premature_rate), flush=True)
 if RIGHT_TURN_DEG is not None:
     # right turns = responded choices of 'R' (the R-click answer is the turn that moves the dot right)
     _n_resp = len(choice_trials)

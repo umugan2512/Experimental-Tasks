@@ -267,13 +267,23 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
   flash) → `AbortITI` = `VAR_INCORRECT_ITI_S` (4.0s, since 2026-11-11, spec A4; was 1–2s, which
   made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. The same side is
   re-offered with fresh clicks (`TRIAL_TYPE='repeat'`).
-- **Premature trials in the choice machine** (Stage 3 only, since 2026-12-16): `MovedBeforeDot`
+- **Premature trials in the choice machine** (Stage 3 since 2026-12-16, Stage 4 since 2026-12-18): `MovedBeforeDot`
   (0s; the wheel wasn't still at dot onset, or crossed a 10° or response threshold in `DotOn`) →
   `PrematurePunish` → `PrematureITI`. Same cost as a wheel abort: the same side re-offered
   (`TRIAL_TYPE='repeat'`), counted toward aborts in a row, not in the debiaser, the regression or
   accuracy. `PREMATURE_TYPE` = `cue` / `jitter` (wheel aborts, also `ABORT_EPOCH`) / `pre_dot`.
-- **Stage 3 aborts flash the stimulus screen white again** (since 2026-12-16, per instruction;
-  white monitor only, no LED): every turn before the dot (`WheelAbort` in the cue/jitter,
+- **Abort flash: off by default, switched on per animal** (Stages 3 and 4, since 2026-12-21, Dr.
+  Mugan's decision; replaces "every Stage 3 abort flashes", 2026-12-16 to 12-21). Saved per animal as
+  `abort_flash_on` (default off). At the end of every Stage 3/4 session with the flash off it is
+  switched on for the next session if this session met the click-weight criterion
+  (`CLICK_CRITERION_MET`: the animal listens) **and** `PREMATURE_RATE` ≥ 0.30 (it aborts a lot).
+  Once on it stays on; only Dr. Mugan turns it off, by hand. `subject_overrides.py` may force it
+  either way (`'abort_flash'`), beating the saved state: UM002 is forced off. Starting values:
+  UM001 on (listening, ~30% premature, already had it), every other animal off
+  (`ABORT_FLASH_INITIAL`, applied the first time a stage runs without a saved value). VALs
+  `ABORT_FLASH_ON`, `ABORT_FLASH_S` (0 when off), `ABORT_FLASH_NEXT`, `ABORT_FLASH_REASON`.
+  The premature trial itself is the same either way. When on: white monitor only, no LED, on
+  every turn before the dot (`WheelAbort` in the cue/jitter,
   `MovedBeforeDot`). `AbortPunish`/`PrematurePunish` last `VAR_ABORT_FLASH_S` = 0.1s (0.5s until 2026-12-17, per instruction) and send
   SoftCode 4 (`SOFTCODE_ABORT_FLASH`; the render loop's `flash_white()` and the next trial's audio
   marker), then `AbortITI`/`PrematureITI` run the remaining 6.9s, so an abort still costs 7.0s
@@ -297,7 +307,7 @@ values, and the stage scripts take their normal code path for it.
 | Change | Within-session | Across-session |
 |---|---|---|
 | Right-side clicks at **8 kHz** (was 10 kHz; one octave from the 4 kHz left clicks), Stages 3 and 4 | Fixed. `RIGHT_FREQ_HZ`, `CLICK_FREQ_OVERRIDE='R=8000'`. Needs an R / 8 kHz fit in `Calibration/calibrate_sound.py` on the rig; without one the stage refuses to start for UM002. | — |
-| **No white-screen flash on aborts** (turns before the dot), Stage 3 only, since 2026-12-17 | The abort itself is unchanged: the trial ends, 7s, the same side again, SoftCode 4 still marks the outcome. `ABORT_FLASH_S=0`, `ABORT_FLASH_OVERRIDE='off'`. | — |
+| **No white-screen flash on aborts** (turns before the dot), since 2026-12-17; forced off in Stages 3 and 4 since 2026-12-21, so the per-animal switch-on rule never turns it on | The abort itself is unchanged: the trial ends, 7s, the same side again, SoftCode 4 still marks the outcome. `ABORT_FLASH_S=0`, `ABORT_FLASH_OVERRIDE='off'`. | Remove the override by hand to let the rule apply. |
 | A smaller threshold for **every right turn** (raw negative rotary: the turn that moves the dot right, correct on R-click trials), Stage 3 only | Fixed per session: `RIGHT_TURN_THRESHOLD_DEG` (rotary slot 2 = −that; `LEFT_THRESHOLD_DEG` raw-sign VAL follows). The dot gets a separate gain per direction, so it reaches the screen edge at −`RIGHT_TURN_THRESHOLD_DEG` and at +35° alike (the full span both ways). | Starts at **15°**; **+5°** after a session with ≥ 100 responded trials and ≥ 40% of them right turns, correct or not (`RIGHT_TURN_FRACTION`, `RIGHT_TURN_GOOD_SESSION`, `RIGHT_TURN_THRESHOLD_NEXT_DEG`), capped at the normal threshold (35°), where the override stops applying. Persisted as `right_turn_threshold_deg`. |
 
 UM002's saved `hu_debias_history` was cleared once on 2026-12-17 (per instruction: it held

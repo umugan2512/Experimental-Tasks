@@ -19,11 +19,22 @@ UM002 only:
     direction's own threshold.
 UM002 (2026-12-17, per instruction): no white-screen flash when it turns before the dot (Stage 3).
 The abort itself is unchanged: the trial ends, 7s, the same side is offered again.
+
+Abort flash (2026-12-21, Dr. Mugan's stage_renumbering_and_timing spec, Part 4c; Stages 3 and 4):
+OFF by default. Saved per animal as the state key 'abort_flash_on'; switched on for the next
+session after a session that met the click-weight criterion (listening) with PREMATURE_RATE >= 0.30
+(aborting a lot), and never switched off automatically. An 'abort_flash' entry here forces it
+either way and beats the saved state (UM002: forced off). ABORT_FLASH_INITIAL is the one-time
+starting value for an animal whose state has no 'abort_flash_on' yet (UM001 had the flash).
 """
 
 OVERRIDES = {
     'UM002': {'right_freq_hz': 8000, 'right_turn_start_deg': 15.0, 'abort_flash': False},
 }
+
+ABORT_FLASH_INITIAL = {'UM001': True}   # one-time migration (2026-12-21): UM001 listens, ~30%
+                                       # premature, and already had the flash. Everyone else: off.
+ABORT_FLASH_SWITCH_ON_PREMATURE_RATE = 0.30
 
 RIGHT_TURN_STEP_DEG = 5.0          # per good session
 RIGHT_TURN_GOOD_FRACTION = 0.40    # good session: >= 40% of responded choices are right turns
@@ -82,10 +93,35 @@ def right_turn_threshold(subject, saved_deg, normal_deg):
     return None if cur >= normal_deg - 1e-9 else cur
 
 
-def abort_flash(subject):
-    """ False if this subject's Stage 3 aborts (turns before the dot) get no white-screen flash;
-    True -- the normal behaviour -- for everyone else. """
-    return bool(_override(subject).get('abort_flash', True))
+def abort_flash_on(subject, saved):
+    """ Whether this session flashes the screen white on a turn before the dot (Stages 3 and 4):
+    the subject's 'abort_flash' override if it has one (it beats the saved state), else the saved
+    'abort_flash_on', else ABORT_FLASH_INITIAL (False for every animal not listed). saved: the
+    persisted 'abort_flash_on' (None the first time). """
+    o = _override(subject)
+    if 'abort_flash' in o:
+        return bool(o['abort_flash'])
+    if saved is not None:
+        return bool(saved)
+    return bool(ABORT_FLASH_INITIAL.get(subject, False))
+
+
+def abort_flash_saved_start(subject, saved):
+    """ The saved value this session starts from (before the override is applied): saved, or the
+    one-time ABORT_FLASH_INITIAL value. """
+    return bool(saved) if saved is not None else bool(ABORT_FLASH_INITIAL.get(subject, False))
+
+
+def next_abort_flash(on, click_criterion_met, premature_rate):
+    """ (next session's saved value, reason). Switches on after a session that met the click-weight
+    criterion with premature_rate >= 0.30; once on it stays on (only switched off by hand). """
+    if on:
+        return True, 'stays_on'
+    if click_criterion_met and premature_rate >= ABORT_FLASH_SWITCH_ON_PREMATURE_RATE - 1e-12:
+        return True, 'switched_on_listening_and_premature'
+    if not click_criterion_met:
+        return False, 'off_not_listening'
+    return False, 'off_premature_below_{0:.2f}'.format(ABORT_FLASH_SWITCH_ON_PREMATURE_RATE)
 
 
 def is_good_right_turn_session(n_responded, n_right):

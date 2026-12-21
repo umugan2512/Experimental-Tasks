@@ -370,7 +370,6 @@ VAR_PUNISH_FLASH = False             # no punishment flash since 2026-12-04, sam
 SOFTCODE_ABORT_FLASH = 4
 VAR_ABORT_FLASH_S = 0.1
 ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]
-ABORT_FLASH_ON = False   # Stage 4 had no abort flash; set per animal from 2026-12-21 (see below)
 PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
 PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
@@ -398,6 +397,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
                                            # qualifying session finishes Stage 4 since 2026-12-04)
     'stim_duration_s': VAR_STIM_DURATION_S,   # this stage's cue; written at session end since
                                                # 2026-12-18 (0.35 -> 0.50, logged once)
+    'abort_flash_on': None,          # None = not decided yet (subject_overrides.ABORT_FLASH_INITIAL)
     'consecutive_successes': 0,      # the response staircase's streaks: Stage 2 normally sets
     'consecutive_failures': 0,       # them; a subject without Stage 2 history crashed (KeyError)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
@@ -433,6 +433,10 @@ if (threshold_obj.current_fraction < VAR_MIN_START_THRESHOLD_FRACTION - 1e-9
               VAR_SUBJECT_ID, threshold_obj.current_fraction, VAR_RESPONSE_THRESHOLD_DEG,
               VAR_MIN_START_THRESHOLD_FRACTION, VAR_MIN_START_THRESHOLD_DEG), flush=True)
     sys.exit(1)
+# The white-screen flash on a turn before the dot (D5): the same per-animal rule and saved state as
+# Stage 3, so an animal arrives with the flash on or off as it left Stage 3.
+ABORT_FLASH_SAVED = subject_overrides.abort_flash_saved_start(VAR_SUBJECT_ID, state.get('abort_flash_on'))
+ABORT_FLASH_ON = subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))
 # A per-animal right-turn threshold (subject_overrides.py, Stage 3 only) that hasn't grown back to
 # the normal threshold yet: Stage 4 has no asymmetric threshold, so the animal isn't ready.
 _right_turn_override = subject_overrides.right_turn_threshold(
@@ -522,7 +526,10 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
 my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+my_bpod.register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)
 my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S if ABORT_FLASH_ON else 0)   # 0 = no flash
+if 'abort_flash' in subject_overrides.OVERRIDES.get(VAR_SUBJECT_ID, {}):
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'on' if ABORT_FLASH_ON else 'off')
 my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
 # A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
 # NoResponse state goes to IncorrectITI.
@@ -1404,6 +1411,15 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+# Abort flash for the next session (same rule as Stage 3, on all attempts' PREMATURE_RATE).
+_flash_next, _flash_reason = subject_overrides.next_abort_flash(ABORT_FLASH_SAVED, click_criterion_met,
+                                                                premature_rate)
+runner.register('ABORT_FLASH_NEXT', _flash_next)
+runner.register('ABORT_FLASH_REASON', _flash_reason)
+state.set('abort_flash_on', _flash_next)
+if _flash_next != ABORT_FLASH_SAVED:
+    print("Abort flash: switched ON from the next session (click criterion met, premature rate "
+          "{0:.0%} >= 30%)".format(premature_rate), flush=True)
 state.set('stim_duration_s', VAR_STIM_DURATION_S)   # so 0.35 -> 0.50 is logged only once
 if QUIESCENCE_STARTED_HERE:
     state.set('quiescence_unlocked', True)

@@ -125,6 +125,11 @@ SESSION_VAL_FIELDS = [
     ('click_freq_override', 'CLICK_FREQ_OVERRIDE', 'str', 'first'),
     ('right_turn_threshold_deg', 'RIGHT_TURN_THRESHOLD_DEG', 'num', 'first'),
     ('right_turn_threshold_next_deg', 'RIGHT_TURN_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    # 2026-12-21: abort flash per animal (Stages 3/4); Stage 4's rules and its gate's premature rate
+    ('abort_flash_on', 'ABORT_FLASH_ON', 'str', 'first'),
+    ('abort_flash_next', 'ABORT_FLASH_NEXT', 'str', 'last'),
+    ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
+    ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -150,6 +155,7 @@ STATE_KEY_COLUMNS = {
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
     'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
+    'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
     'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
 }
 
@@ -843,6 +849,10 @@ COLUMNS = [
     ('right_turn_threshold_deg', 'Right-turn threshold (deg)'),
     ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
+    ('stage4_rules', 'Stage 4 rules'),
+    ('premature_rate_main', 'Premature rate, main trials (Stage 4)'),
+    ('abort_flash_on', 'Abort flash'),
+    ('abort_flash_next', 'Abort flash next'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),

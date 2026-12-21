@@ -3021,10 +3021,11 @@ print("  5. always freezes on R, 75% correct on L: R trials {0:.0%} (old rule {1
       "{2:.0%} (old {3:.0%}); corrections after a timeout: {4}; accuracy {5:.0%} -> {6}".format(
           _new75, _old75, _new100, _old100, _c75, _acc75, freeze41_ok))
 
-# 6. UM002's aborts have no flash; everyone else's keep it; the stage script wires both.
+# 6. UM002's aborts have no flash; since 2026-12-21 the flash is off by default and switched on per
+# animal (UM001 starts on) -- section 43 tests the rule; the stage script wires it.
 _s3src41 = stage_source(3)
-flash41_ok = (_so.abort_flash('UM002') is False and _so.abort_flash('UM001') is True
-              and _so.abort_flash('test') is True
+flash41_ok = (_so.abort_flash_on('UM002', None) is False and _so.abort_flash_on('UM001', None) is True
+              and _so.abort_flash_on('test', None) is False
               and 'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None' in _s3src41
               and 'hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)'
               in _s3src41)
@@ -3062,8 +3063,8 @@ for _st in (3, 4):
     print("  Stage {0}: NoResponse -> IncorrectITI, stops at 5 min no choice / no trial: {1}".format(
         _st, checks42[_st]))
 _s3src42 = stage_source(3)
-rules42_ok = "STAGE3_RULES = '2026-12-18'" in _s3src42
-print("  STAGE3_RULES = '2026-12-18': {0}".format(rules42_ok))
+rules42_ok = "'2026-12-18': a timeout costs the error ITI" in _s3src42   # STAGE3_RULES moved on (2026-12-21)
+print("  STAGE3_RULES history has '2026-12-18': {0}".format(rules42_ok))
 # dashboard checklist limits (display constants mirroring the stage VARs)
 import wheel_shaping_plots as _wsp42
 dash42_ok = (_wsp42._ENGAGEMENT_NO_CHOICE_S_DISPLAY == 300
@@ -3187,6 +3188,31 @@ checks43['derive_cue_window'] = (len(_exc43) == 1 and abs(_exc43[0] - 4.0) < 1e-
                                  and derive_intrial_threshold.CUE_WINDOW_PERCENTILES == (80, 95, 99))
 print("  derive_intrial_threshold: sound onset -> dot only (4.0deg on the synthetic trial, after-dot "
       "movement ignored), percentiles 80/95/99, never writes state: {0}".format(checks43['derive_cue_window']))
+# Part 4c: abort flash off by default, switched on per animal, never off automatically
+import subject_overrides as _so43
+_nf = _so43.next_abort_flash
+checks43['abort_flash_rule'] = (
+    _nf(False, True, 0.35)[0] is True              # listening, premature 0.35 -> on
+    and _nf(False, False, 0.60)[0] is False        # not listening, premature 0.60 -> stays off
+    and _nf(False, True, 0.10)[0] is False         # listening, premature 0.10 -> stays off
+    and _nf(True, True, 0.05)[0] is True           # once on, a good session doesn't switch it off
+    and _nf(True, False, 0.0)[0] is True
+    and _so43.abort_flash_on('UM002', True) is False   # the override beats the saved state
+    and _so43.abort_flash_on('UM001', None) is True    # migration: UM001 starts on
+    and _so43.abort_flash_on('UM001', False) is False  # ...but a saved value wins after that
+    and _so43.abort_flash_on('NEWMOUSE', None) is False
+    and _so43.abort_flash_on('NEWMOUSE', True) is True)
+_wire43 = all(all(k in stage_source(_st) for k in (
+    "subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))",
+    "register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)",
+    "runner.register('ABORT_FLASH_NEXT', _flash_next)", "runner.register('ABORT_FLASH_REASON', _flash_reason)",
+    "state.set('abort_flash_on', _flash_next)",
+    'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None')) for _st in (3, 4))
+checks43['abort_flash_rule'] = checks43['abort_flash_rule'] and _wire43 and (
+    "STAGE3_RULES = '2026-12-21'" in stage_source(3))
+print("  4c: abort flash switches on (listening, premature >= 0.30) and never off; override beats "
+      "state; UM001 on, UM002 forced off, new animals off; wired in Stages 3 and 4: {0}".format(
+          checks43['abort_flash_rule']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 
