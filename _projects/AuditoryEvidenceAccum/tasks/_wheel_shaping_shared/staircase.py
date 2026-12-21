@@ -252,6 +252,13 @@ THRESHOLD_FRACTION_DEFAULT = 1.0
 # more same-side clicks. Cue extension becomes its own stage (Stage 5, not built).
 CUE_DURATION_S = 0.35
 
+# The plan for the stages after Stage 4 (2026-12-18, Dr. Mugan's decisions; not built yet -- see
+# parameter_progression.md "Stages 5-8"). One constant each, so they change in one place.
+FINAL_CUE_S = 1.5     # Stage 5's cue grows 0.5 -> 1.5s: the practical minimum for fitting an
+                      # accumulation model, to be revisited once mice reach it
+FINAL_DELAY_S = 0.5   # Stage 6's silent delay grows 0 -> 0.5s; may later rise to 0.75s (the
+                      # proposal's 2:1 ratio of cue region to delay region)
+
 # No ITI staircase after Stage 2 (2026-11-11 spec A2): Stages 3-4 use a fixed VAR_ITI_S = 1.5s and
 # VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19 in Stage 3, 2026-12-04 in Stage 4). The former STAGE34_ITI_* ramp (1.5 -> 3.0s) is gone.
 
