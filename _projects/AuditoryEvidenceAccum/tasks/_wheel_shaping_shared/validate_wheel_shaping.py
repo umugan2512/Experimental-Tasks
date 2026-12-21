@@ -3175,6 +3175,18 @@ checks43['stage4_logging'] = all(
     in open(build_training_log.__file__.replace('.pyc', '.py'), encoding='utf-8').read())
 print("  Stage 4 logs clicks played / cue clicks / jitter / pre-dot movement; the log counts its "
       "attempts: {0}".format(checks43['stage4_logging']))
+# Item 7: derive_intrial_threshold measures sound onset -> dot only, carries across a re-zero, and
+# never writes state.
+_tr43 = [{'vals': {'SM_SEND_TIME': 0.5, 'WHEEL_POS': ['0.9,0.0', '1.0,1.0', '1.2,4.0'],
+                   'CUE_ONSET_TIME': 1.0}},
+         {'vals': {'SM_RUN_TIME': 1.3, 'WHEEL_POS': ['1.35,1.0', '1.6,-20.0'], 'DOT_ONSET_TIME': 1.5}}]
+_exc43 = derive_intrial_threshold.cue_window_excursions(_tr43)
+_dsrc43 = open(derive_intrial_threshold.__file__.replace('.pyc', '.py'), encoding='utf-8').read()
+checks43['derive_cue_window'] = (len(_exc43) == 1 and abs(_exc43[0] - 4.0) < 1e-9
+                                 and 'state.set' not in _dsrc43 and 'StageState' not in _dsrc43
+                                 and derive_intrial_threshold.CUE_WINDOW_PERCENTILES == (80, 95, 99))
+print("  derive_intrial_threshold: sound onset -> dot only (4.0deg on the synthetic trial, after-dot "
+      "movement ignored), percentiles 80/95/99, never writes state: {0}".format(checks43['derive_cue_window']))
 section43_pass = all(checks43.values())
 print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
 
