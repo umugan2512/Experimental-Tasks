@@ -61,12 +61,18 @@ class ThresholdStaircase(object):
     value -- the whole point of the staircase is that it survives across days. """
 
     def __init__(self, current_fraction, consecutive_successes=0, consecutive_failures=0,
-                 floor=0.0):
+                 floor=0.0, ceiling=1.0, step_down=True):
         """ :param floor: lowest fraction a step-down can reach. Stage 2 passes its own starting
         point (0.20) since 2026-11-02, when withheld turns started counting as failures. A value
-        already below the floor is never raised by a step-down. """
+        already below the floor is never raised by a step-down.
+        :param ceiling: highest fraction a step-up can reach (1.0 = the final threshold). A value
+        already above it is kept, never lowered. Stage 4 passes 0.90 (2026-12-18, D4).
+        :param step_down: False = a failure only breaks the success streak and never lowers the
+        threshold (Stage 4 since 2026-12-18, D4: it only ever rises). Stage 2 keeps True. """
         self.current_fraction = current_fraction
         self.floor = floor
+        self.ceiling = ceiling
+        self.step_down = step_down
         self.consecutive_successes = consecutive_successes
         self.consecutive_failures = consecutive_failures
 
@@ -77,12 +83,16 @@ class ThresholdStaircase(object):
             self.consecutive_successes += 1
             self.consecutive_failures = 0
             if self.consecutive_successes >= STAIRCASE_SUCCESSES_TO_STEP_UP:
-                self.current_fraction = round(min(1.0, self.current_fraction + STAIRCASE_STEP_UP), 6)
+                self.current_fraction = round(max(self.current_fraction,
+                                                  min(self.ceiling,
+                                                      self.current_fraction + STAIRCASE_STEP_UP)), 6)
                 self.consecutive_successes = 0
         else:
             self.consecutive_failures += 1
             self.consecutive_successes = 0
-            if self.consecutive_failures >= STAIRCASE_FAILURES_TO_STEP_DOWN:
+            if not self.step_down:
+                self.consecutive_failures = 0
+            elif self.consecutive_failures >= STAIRCASE_FAILURES_TO_STEP_DOWN:
                 self.current_fraction = round(max(min(self.floor, self.current_fraction),
                                                   self.current_fraction - STAIRCASE_STEP_DOWN), 6)
                 self.consecutive_failures = 0
@@ -211,8 +221,11 @@ STAGE4_ABORT_RATE_GATE = 0.20       # doc: "abort rate <20%"
 # The former Stage 5 was merged into Stage 4 on 2026-12-04 (per instruction): Stage 4 now runs both
 # staircases the former Stage 5 used to run, at the same time, and finishes after ONE qualifying session.
 STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION = 0.90   # doc: "current -> final (90% of edge azimuth)"
-                                                    # -- the target, NOT ThresholdStaircase's own 1.0
-                                                    # ceiling (which stays; 0.90 just counts as done).
+                                                    # -- the target, and since 2026-12-18 (D4) also
+                                                    # Stage 4's ceiling: its threshold only ever
+                                                    # rises, so it must not step past the target.
+STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION = 0.20    # never reached in Stage 4 (no step-down); a guard
+                                                    # so a corrupted saved value can't take it to 0
 # Stage 4's hold: up to IBL's level, +25ms per 10 clean holds (not 20), and it never steps down.
 STAGE4_QUIESCENCE_CEILING_S = QUIESCENCE_CEILING_S   # 0.55s
 STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP = 10

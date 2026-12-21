@@ -3066,6 +3066,47 @@ section42_pass = checks42[3] and checks42[4] and rules42_ok and dash42_ok
 print("Section 42 result: {0}".format("PASS" if section42_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
+print()
+print("=" * 100)
+print("SECTION 43: Stage 4 fixed and retimed (stage_renumbering_and_timing spec, 2026-12-18)")
+print("=" * 100)
+checks43 = {}
+# D4: in Stage 4 the turn threshold only ever rises, to 0.90, never past it.
+_ts = staircase.ThresholdStaircase(0.8, floor=staircase.STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION,
+                                   ceiling=staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
+                                   step_down=False)
+for _ in range(200):
+    _ts.record_outcome(False)
+_after_fail = _ts.current_fraction
+for _ in range(19):
+    _ts.record_outcome(True)
+_before_20 = _ts.current_fraction
+_ts.record_outcome(True)
+_after_20 = _ts.current_fraction
+for _ in range(200):
+    _ts.record_outcome(True)
+_ts_hi = staircase.ThresholdStaircase(1.0, ceiling=0.90, step_down=False)
+for _ in range(40):
+    _ts_hi.record_outcome(True)
+for _ in range(10):
+    _ts_hi.record_outcome(False)
+# Stage 2 (the defaults) still steps down after 5 failures and up to 1.0
+_ts2 = staircase.ThresholdStaircase(0.5, floor=0.2)
+for _ in range(5):
+    _ts2.record_outcome(False)
+_ts2b = staircase.ThresholdStaircase(0.95)
+for _ in range(20):
+    _ts2b.record_outcome(True)
+checks43['threshold_only_rises'] = (
+    abs(_after_fail - 0.8) < 1e-9 and abs(_before_20 - 0.8) < 1e-9 and abs(_after_20 - 0.9) < 1e-9
+    and abs(_ts.current_fraction - 0.9) < 1e-9 and abs(_ts_hi.current_fraction - 1.0) < 1e-9
+    and abs(_ts2.current_fraction - 0.4) < 1e-9 and abs(_ts2b.current_fraction - 1.0) < 1e-9)
+print("  D4: 200 failures leave 0.80; 20 responses -> 0.90; never past 0.90; a 1.0 start kept; "
+      "Stage 2 unchanged: {0}".format(checks43['threshold_only_rises']))
+section43_pass = all(checks43.values())
+print("Section 43 result: {0}".format("PASS" if section43_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
 
 print()
 print("=" * 100)
@@ -3094,6 +3135,7 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section39_pass and
                  section40_pass and
                  section41_pass and
-                 section42_pass)
+                 section42_pass and
+                 section43_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)

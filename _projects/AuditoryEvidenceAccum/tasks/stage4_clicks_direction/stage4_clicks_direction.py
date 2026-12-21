@@ -379,13 +379,18 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'quiescence_consecutive_failures': 0,
 })
 
-# Response-threshold staircase (the former Stage 5's, merged in 2026-12-04): +10% of final per 20 responses
-# in a row, -10% per 5 trials in a row without one, toward STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION.
-# Same class and persisted keys as Stage 2.
+# Response-threshold staircase (the former Stage 5's, merged in 2026-12-04): +10% of final per 20
+# responses in a row (correct or not), up to STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION (0.90). Since
+# 2026-12-18 (D4) it only ever rises: a timeout, a premature turn or DotTimeout breaks the run of 20
+# but never lowers it (it used to drop 10% per 5 in a row, so a session ending on 10 timeouts could
+# never pass the gate). A start above 0.90 is kept. Same class and persisted keys as Stage 2.
 threshold_obj = staircase.ThresholdStaircase(
     current_fraction=state.get('threshold_fraction'),
     consecutive_successes=state.get('consecutive_successes'),
-    consecutive_failures=state.get('consecutive_failures'))
+    consecutive_failures=state.get('consecutive_failures'),
+    floor=staircase.STAGE4_RESPONSE_THRESHOLD_FLOOR_FRACTION,
+    ceiling=staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
+    step_down=False)
 VAR_RESPONSE_THRESHOLD_DEG = threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG   # at start
 VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
@@ -1046,6 +1051,7 @@ while True:
 
             pending_repeat = True
             repeat_side = side
+            threshold_obj.record_outcome(success=False)   # breaks the run of 20 responses only
 
             print("Trial {0}: Abort ({1} epoch) -- re-offering side {2} next trial.".format(
                 trial, abort_epoch, side), flush=True)
@@ -1097,7 +1103,8 @@ while True:
 
         # Response staircase: "success" = cleared the threshold at all (a genuine response, correct
         # or incorrect) -- same convention as Stage 2 and the former Stage 5, not gated on
-        # correctness. A cue-period abort never gets here (it `continue`s above).
+        # correctness. Anything else only breaks the run (step_down=False); a cue-period abort
+        # records its failure above, before it `continue`s.
         threshold_obj.record_outcome(success=outcome_state in ('Reward', 'ErrorConsumption'))
 
         if outcome_state == 'Reward':
