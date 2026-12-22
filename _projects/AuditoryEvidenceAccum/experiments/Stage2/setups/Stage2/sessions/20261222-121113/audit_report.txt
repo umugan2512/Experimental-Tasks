@@ -1,0 +1,25 @@
+AUDIT 20261222-121113
+[PASS] reward only after the dot is painted  --  300 trials ok
+[PASS] dot never frozen before its trial  --  ok
+[PASS] dot visible on every painted trial  --  ok
+[PASS] Bpod machine running >= 99% of the session, excluding handovers  --  99.9% (raw 98.6%); between-machine gaps median 55ms, max 175ms
+[PASS] WHEEL_POS has no gap > 100ms  --  0 gaps; longest 0.05s at t=1308.7s; 137 rows/s
+[PASS] WHEEL_POS rows in time order  --  0 out of order
+[PASS] no wheel samples lost (module-clock gap < 100ms, never backward)  --  longest 53.9ms, 0 backward step(s), 179644 samples
+[PASS] wheel module timestamps advance (no run of one time while moving)  --  0 sample(s) with a frozen timestamp
+[PASS] wheel module->PC clock map stable (detrended p95-p5 < 5ms)  --  0.83ms around a +26.4ppm drift, 16 stream epoch(s)
+[PASS] no CSV-wide silence > 0.5s  --  longest 0.10s after 12:26:06.885556
+[PASS] host->Bpod clock fit residual SD < 2ms (outliers <= 5%)  --  0.31ms (max 0.85ms) over 300 trials, drift -10.8ppm
+[PASS] camera frame gap < 150ms  --  max 111ms, 29.8fps realized
+[PASS] dot painted within 40ms of DotOn (p95)  --  p95 2.0ms (median 1.4ms, n=300)
+[PASS] dot frozen within 30ms of the outcome (p95)  --  p95 1.1ms (median 0.5ms, n=171)
+[PASS] no render-loop frame > 100ms  --  max 87.1ms (median 14.1ms, n=300)
+[FAIL] between-machine gap < 150ms  --  max 150.2ms (median 28.6ms, n=299); over budget on trial(s) 255
+[N/A ] cue->choice machine gap < 150ms (Stage 3-4)  --  no CUE_TO_CHOICE_GAP_MS rows
+[INFO] rotary reader pauses (host side, no data loss if the check above passes)  --  max 85ms, median 8ms; > 50ms on 3 trial(s) (79, 157, 205)
+[FAIL] dot offset painted within 50ms of its drawn J2 delay  --  measured - drawn: max 53.5ms, median 16.6ms; measured J2 rewarded 0.30-0.63s (n=201), unrewarded 0.30-0.62s (n=89)
+[INFO] longest garbage collection per trial (holds every thread)  --  max 1.0ms, median 0.2ms
+[PASS] rotary '#' marker logged on every trial that reached the response state  --  0/300 missing
+[PASS] no crash in the task (SESSION_ERROR / stderr traceback)  --  none
+[INFO] Bpod->PC SoftCode numbers  --  1=DotOnRequest,2=OutcomeFreeze
+[PASS] no warnings/errors logged  --  none
