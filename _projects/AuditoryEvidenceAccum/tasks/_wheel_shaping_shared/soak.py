@@ -17,7 +17,14 @@ Mouse profile (env vars, all optional):
                     in DotOnsetDelay, crossing the response threshold 0.35s after it began);
                     the stillness check (Stages 3 and 4) must catch it, so none of them is rewarded
   SOAK_P_CUE_ABORT P(turn during the cue/jitter, Stages 3-4 abort), default 0.03
+  SOAK_P_CUE_ABORT_CORRECT P(such a turn goes toward the correct side); unset = always the
+                    positive threshold (as before)
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
+  SOAK_IDEAL=1     an ideal listener: turns toward the side with more clicks inside the cue
+                    (N_CLICKS_CUE_L/R), ties at random (overrides SOAK_P_CORRECT/LEFT/REPEAT)
+The seed also seeds numpy's global generator (the stages draw sides and clicks from it), and
+SOAK_ASSERTS=1 is set for the stage: Stage 4 then asserts the played clicks' rates match the
+logged gamma (2026-12-23).
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
   SOAK_STATE_FILE  path: loaded at start, written by the stage's save(), so runs chain like days
@@ -27,7 +34,11 @@ Subject: SOAK_SUBJECT (default 'SOAK') -- e.g. UM002 to exercise subject_overrid
 import csv, datetime, math, os, random, runpy, sys, tempfile, threading, time, types
 
 SCRIPT = os.path.abspath(sys.argv[1]); N_TRIALS = int(sys.argv[2])
-random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 7)
+SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 7
+random.seed(SEED)
+import numpy as _np
+_np.random.seed(SEED)   # 2026-12-23: the stages' sides/clicks/gammas come from np.random
+os.environ['SOAK_ASSERTS'] = '1'
 TICKS_PER_DEG = 512.0 / 180.0
 
 # ---- fake rotary firmware ----------------------------------------------------------------------
@@ -117,7 +128,10 @@ class Bpod(object):
                      ('SESSION-NAME', 'SOAK'),
                      ('SESSION-STARTED', started)):
             row('INFO', '', '', k, v)
-    def register_value(self, k, v, flush=True): row('VAL', '', '', k, v)
+    def register_value(self, k, v, flush=True):
+        if k == 'TRIAL_SIDE': CUR_SIDE[0] = v   # for SOAK_P_CUE_ABORT_CORRECT
+        if k in ('N_CLICKS_CUE_L', 'N_CLICKS_CUE_R'): CUR_CUE_CLICKS[k[-1]] = int(v)   # SOAK_IDEAL
+        row('VAL', '', '', k, v)
     def send_state_machine(self, sma): self._uploaded = sma; time.sleep(0.004)
     def softcode_handler_function(self, code): pass
     def loop_handler(self): pass
@@ -251,7 +265,11 @@ def mouse_plan(state, conds, timer=None):
             _pr = os.environ.get('SOAK_P_REPEAT') # perseverating mouse: P(same side as its last turn)
             _pc = os.environ.get('SOAK_P_CORRECT') # listening mouse: P(turn to the side that leads to Reward)
             _good = [e for e in rot[:2] if conds.get(e) == 'Reward']
-            if _pc and len(_good) == 1:
+            if os.environ.get('SOAK_IDEAL') == '1' and len(_good) == 1 and CUR_SIDE[0] in ('L', 'R'):
+                n_l, n_r = CUR_CUE_CLICKS.get('L', 0), CUR_CUE_CLICKS.get('R', 0)
+                pick = 'R' if n_r > n_l else 'L' if n_l > n_r else random.choice('LR')
+                ev = _good[0] if pick == CUR_SIDE[0] else [e for e in rot[:2] if e != _good[0]][0]
+            elif _pc and len(_good) == 1:
                 ev = _good[0] if random.random() < float(_pc) else [e for e in rot[:2] if e != _good[0]][0]
             elif _pr and LAST_SIDE[0] is not None and random.random() < float(_pr):
                 ev = lr[0] if LAST_SIDE[0] < 0 else lr[1]   # same SIDE as last time, whatever the event
@@ -303,6 +321,14 @@ def mouse_plan(state, conds, timer=None):
             return _start_lead_turn((timer or 0.0) + FAKE_DOT_LAG_S - lead)
         return lambda t: None
     if state in ('CuePeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+        _pca = os.environ.get('SOAK_P_CUE_ABORT_CORRECT')
+        if _pca and CUR_SIDE[0] in ('L', 'R'):
+            # a controlled early turn: toward the correct side (R clicks -> the negative threshold,
+            # as the stages' rewarded event) with probability _pca
+            neg, pos = sorted(rot[:2], key=_ev_sign)
+            good, bad = (neg, pos) if CUR_SIDE[0] == 'R' else (pos, neg)
+            ev = good if random.random() < float(_pca) else bad
+            return lambda t: ev if t > 0.05 else None
         return lambda t: rot[-1] if t > 0.05 else None
     if state in ('Reward', 'Consumption') :
         return lambda t: 'Port1In' if random.random() < 0.002 else None
@@ -366,6 +392,8 @@ else:
     print('SOAK: using the REAL dot display (rig stimulus screen)', flush=True)
 import camera_recorder
 LAST_SIDE = [None]
+CUR_SIDE = [None]   # the running trial's TRIAL_SIDE (the clicks' side)
+CUR_CUE_CLICKS = {}  # the running trial's N_CLICKS_CUE_L/R ('L'/'R' -> count), for SOAK_IDEAL
 FAKE_DOT_LAG_S = 0.023   # measured on this fake: DotOnsetDelay end -> dot painted
 TURN = {}   # the planned turn, carried from WheelDotPeriod (guard) into WheelResponse
 class FakeCam(object):

@@ -7,7 +7,10 @@ direction".
 
 Aim: the click-side association -- the first moment clicks and direction both appear together.
 Since 2026-12-18 (STAGE4_RULES): hold -> 0.5s Poisson clicks at gamma=+-1.0 (all clicks on the
-CLICK side, i.e. click_train_v2's 'AOS' grid entry; clicks only during the cue) -> dot jitter
+CLICK side, i.e. click_train_v2's 'AOS' grid entry; clicks only during the cue; since 2026-12-22
+two-sided clicks at gamma 1 / 0.8 / 0.65 on main trials once the hold has been reached with good fidelity,
+see TWO_SIDED_ON below; since 2026-12-23 the mix starts weighted toward gamma 1 and steps to one third
+each, GAMMA_MIX_STEP -- the gamma mix planned for Stage 5 now starts here) -> dot jitter
 U(0.05, 0.25)s (no cue-to-go delay any more) -> dot, 0.55-0.75s after sound onset -> turn AWAY FROM
 the click side for reward (ITI 1.5s), toward it for no reward
 (error ITI 7.0s, no LED/screen flash -- the same error conditions as Stage 3 since 2026-12-04) --
@@ -25,7 +28,7 @@ its staircases run here, every session, at the same time:
 Every turn before the dot is premature, as in Stage 3 (ported 2026-12-18): the 10deg in-trial limit
 through CuePeriod+DotOnsetDelay (cue / jitter aborts), and the PC's stillness check plus the abort
 events in DotOn ('pre_dot'). Each ends the trial, costs 7.0s and RE-OFFERS the same side
-(TRIAL_TYPE='repeat'), per SS3.3.
+(TRIAL_TYPE='repeat'), per SS3.3 -- until 2026-12-22; since then the next trial is a fresh draw.
 
 Click level starts ~6dB below final for this subject's first VAR_CLICK_ATTENUATION_SESSIONS
 sessions (persisted counter, decremented once per session run regardless of trial count), then
@@ -33,19 +36,24 @@ switches to full level -- an additive amplitude_scale on click_train_v2.build_wa
 change to its ISI/generation math. The in-trial threshold itself starts at a PLACEHOLDER value
 (see VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER below) since the doc's own empirical-derivation
 procedure (derive_intrial_threshold.py) runs (by hand) at the END of Stage 4 -- replace the persisted
-'in_trial_threshold_deg' once that has run at least once for this subject.
+'in_trial_threshold_deg' once that has run at least once for this subject. Since 2026-12-22 the
+task also raises it itself (+2.5deg per session, up to 20deg) after a session whose early turns were
+mostly (>= 80% of >= 20) toward the correct side -- staircase.next_cue_abort_threshold().
 
 Every session opens with a warm-up block (20-40 trials, drawn fresh each session, TRIAL_TYPE=
 'warmup') excluded from the accuracy/abort-rate stats that feed advancement. Sides come from Hu
 et al. (2009)'s debiaser (debiasing.HuDebiaser, spec B2, 2026-11-11), which replaced "after an error
 re-present the same side with p=0.80" -- that rule paid a lose-shift animal 62% without listening.
-An abort still re-offers the same side (TRIAL_TYPE='repeat'). A session ends at the first
+Since 2026-12-22 an abort no longer re-offers the same side: every trial is a fresh draw. A session ends at the first
 of: the 45-minute cap, 5 continuous minutes with no trial initiated or no choice, 20 consecutive
 premature trials, or
 sub-chance accuracy across 3 consecutive 20-trial blocks (SS3.2) -- SESSION_END_REASON records
 which. Stage 4 is done after ONE session meeting staircase.stage4_gates_met() (since
 2026-12-04; it was three in a row): the click-weight criterion of choice_regression.py, >70% correct
-at gamma=+-1.0, premature rate <20% on main trials, >=100 main trials, response threshold at 90% and hold at 0.55s.
+at gamma=+-1.0 (gamma-1 main trials only since 2026-12-23, B1; the sub-chance stop likewise, B3),
+premature rate <20% on main trials, >=100 main trials, response threshold at 90% and hold at 0.55s;
+since 2026-12-22 the session must also have run with two-sided clicks, since 2026-12-23 at the
+uniform mix. The click-weight fit uses the cue's click difference since 2026-12-23 (B4).
 It is the last built stage.
 
 Tag H (day-5 triage) and Tag J (non-learner checklist: per-rig speaker SPL calibration, ear
@@ -98,7 +106,7 @@ import click_train_v2 as click_train
 import subject_overrides
 from wheel_shaping_plots import WheelShapingPlots
 from bpod_trial_helpers import (TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN,
-                                PC_EVENT_NOT_STILL)
+                                PC_EVENT_NOT_STILL, triggering_event)
 from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
 import host_clock
 import rotary_setup
@@ -235,23 +243,36 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # instruction. (MAIN trials only -- warmup/
                                       # repeat excluded, see session_trial_count below)
 
-VAR_STIM_DURATION_S = 0.50           # Stage 4's own fixed cue since 2026-12-18 (D8; it was
+VAR_STIM_DURATION_S = staircase.STAGE4_CUE_S   # 0.50s: Stage 4's own fixed cue since 2026-12-18 (D8; it was
                                       # staircase.CUE_DURATION_S = 0.35s, which Stage 3 keeps). The
                                       # one-sided click train plays during the cue only.
 # No cue-to-dot delay since 2026-12-18 (D1; it was U(0.1, 0.2)s, DelayPeriod): no stage before the
 # delay stage (Stage 6) waits between the cue and the dot other than the dot jitter below.
-STAGE4_RULES = '2026-12-18'           # registered per session; change it whenever a Stage 4 rule
+STAGE4_RULES = '2026-12-23'           # registered per session; change it whenever a Stage 4 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-18':
                                       # no delay, 0.5s cue, dot jitter U(0.05, 0.25)s, premature
                                       # turns as Stage 3, threshold only rises (to 0.90), hold
                                       # +0.05s per 10 clean holds, timeouts in the Hu debiaser.
+                                      # '2026-12-22': two-sided clicks (gamma 1 / 0.8 / 0.65) once
+                                      # the hold is reached with good fidelity, and done needs a
+                                      # two-sided session; a fresh side after an abort (no repeats);
+                                      # the in-trial abort limit rises when early turns are controlled;
+                                      # an early turn toward the correct side counts as a response
+                                      # for the response-threshold staircase.
+                                      # '2026-12-23' (stage4_gamma_mix_for_claude_code.md): signed
+                                      # GAMMA; the > 70% gate and the sub-chance stop on gamma-1
+                                      # trials; the click-weight fit on the cue's click difference;
+                                      # a graded gamma mix (easy first, uniform once gamma 0.65 is
+                                      # >= 70%); per-gamma summary VALs.
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
                                       # hardware-precedented value since the doc's real derivation
                                       # procedure (derive_intrial_threshold.py) only runs at the
                                       # END of Stage 4 (by hand). Replace the persisted 'in_trial_threshold_deg'
-                                      # once that has run at least once for this subject.
+                                      # once that has run at least once for this subject. Since
+                                      # 2026-12-22 also raised by the task when early turns are
+                                      # controlled (staircase.next_cue_abort_threshold).
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
                                       # Stage 2's final 'iti_s'. No staircase after Stage 2.
@@ -392,12 +413,14 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own gate (stage4_sessions_history)
     'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
+    'gamma_mix_step': 0,                  # 2026-12-23: staircase.STAGE4_GAMMA_MIX_STEPS index
     'stage4_sessions_history': [],        # bools: did each past Stage-4 session meet
                                            # staircase.stage4_gates_met()? (a record only; one
                                            # qualifying session finishes Stage 4 since 2026-12-04)
     'stim_duration_s': VAR_STIM_DURATION_S,   # this stage's cue; written at session end since
                                                # 2026-12-18 (0.35 -> 0.50, logged once)
     'abort_flash_on': None,          # None = not decided yet (subject_overrides.ABORT_FLASH_INITIAL)
+    'two_sided_clicks_on': False,    # 2026-12-22: set by staircase.next_two_sided() at session end
     'consecutive_successes': 0,      # the response staircase's streaks: Stage 2 normally sets
     'consecutive_failures': 0,       # them; a subject without Stage 2 history crashed (KeyError)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
@@ -447,7 +470,13 @@ if _right_turn_override is not None:
           "that has grown to the normal threshold.".format(
               VAR_SUBJECT_ID, _right_turn_override, VAR_RESPONSE_THRESHOLD_DEG), flush=True)
     sys.exit(1)
-VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
+# In-trial abort limit: at least 12.5deg in Stage 4 since 2026-12-22 (per instruction; the saved
+# value was the 10deg placeholder for every animal), raised further by the early-turn rule.
+VAR_CUE_ABORT_THRESHOLD_MIN_DEG = 12.5
+_saved_cue_abort_deg = state.get('in_trial_threshold_deg')
+VAR_CUE_ABORT_THRESHOLD_DEG = max(_saved_cue_abort_deg, VAR_CUE_ABORT_THRESHOLD_MIN_DEG)
+CUE_ABORT_THRESHOLD_RAISED_FROM_DEG = (_saved_cue_abort_deg
+                                       if VAR_CUE_ABORT_THRESHOLD_DEG > _saved_cue_abort_deg + 1e-9 else None)
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 
 # The saved cue: Stage 3's 0.35s is the normal arrival value, so 0.35 -> 0.50 is logged once as a
@@ -475,6 +504,14 @@ quiescence_obj = staircase.QuiescenceStaircase(
     successes_to_step_up=staircase.STAGE4_QUIESCENCE_SUCCESSES_TO_STEP_UP,
     step_down=False,   # never down (2026-12-04)
     step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S)   # +0.05s per 10 clean holds, up to 0.55s (D2)
+
+# Two-sided clicks (2026-12-22): fixed for the whole session from the saved state, switched on at the
+# end of a session in which the hold was reached with good fidelity (staircase.next_two_sided()).
+# Off: every trial is gamma 1, exactly as before. On: main trials draw gamma from
+# staircase.STAGE4_TWO_SIDED_GAMMA_MIX; warm-up trials stay gamma 1.
+TWO_SIDED_ON = bool(state.get('two_sided_clicks_on'))
+# The mix's step (2026-12-23): easy-weighted first, uniform once gamma 0.65 is >= 70% correct.
+GAMMA_MIX_STEP = max(0, min(staircase.STAGE4_GAMMA_MIX_LAST_STEP, int(state.get('gamma_mix_step'))))
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -543,6 +580,18 @@ if STIM_DURATION_CHANGED_FROM_S is not None:
     print("Cue {0:.2f}s from Stage 4 on (saved value was {1:.2f}s)".format(
         VAR_STIM_DURATION_S, STIM_DURATION_CHANGED_FROM_S), flush=True)
 my_bpod.register_value('STAGE4_RULES', STAGE4_RULES)
+my_bpod.register_value('TWO_SIDED_ON', TWO_SIDED_ON)
+if CUE_ABORT_THRESHOLD_RAISED_FROM_DEG is not None:
+    my_bpod.register_value('CUE_ABORT_THRESHOLD_RAISED_FROM_DEG', CUE_ABORT_THRESHOLD_RAISED_FROM_DEG)
+    print("In-trial abort limit {0:.1f}deg (Stage 4 minimum; saved value was {1:.1f}deg)".format(
+        VAR_CUE_ABORT_THRESHOLD_DEG, CUE_ABORT_THRESHOLD_RAISED_FROM_DEG), flush=True)
+# The gamma levels main trials can draw this session, and their weights (2026-12-23; one level,
+# gamma 1, while two-sided clicks are off). GAMMA (per trial) is signed: + = right.
+_mix_now = staircase.stage4_gamma_mix(GAMMA_MIX_STEP) if TWO_SIDED_ON else ((1.0, 1.0),)
+if TWO_SIDED_ON:
+    my_bpod.register_value('GAMMA_MIX_STEP', GAMMA_MIX_STEP)
+my_bpod.register_value('STAGE4_GAMMA_LEVELS', ','.join('{0:g}'.format(g) for g, _p in _mix_now))
+my_bpod.register_value('STAGE4_GAMMA_MIX', ','.join('{0:g}:{1:g}'.format(g, p) for g, p in _mix_now))
 my_bpod.register_value('STIM_DURATION_FIXED_S', VAR_STIM_DURATION_S)
 if QUIESCENCE_STARTED_HERE:
     my_bpod.register_value('QUIESCENCE_STARTED_IN_STAGE4', True)
@@ -600,7 +649,9 @@ bench_plots = WheelShapingPlots(
     prev_session_values={'threshold_deg': VAR_RESPONSE_THRESHOLD_DEG},
     session_status={'click_attenuated': _click_attenuation_remaining > 0,
                      'in_trial_threshold_deg': VAR_CUE_ABORT_THRESHOLD_DEG,
-                     'quiescence_s': quiescence_obj.current_s if quiescence_unlocked else None},
+                     'quiescence_s': quiescence_obj.current_s if quiescence_unlocked else None,
+                     'two_sided_on': TWO_SIDED_ON,
+                     'gamma_mix_step': GAMMA_MIX_STEP if TWO_SIDED_ON else None},
     reward_ul=VAR_REWARD_UL,
     # See stage1_wheel_shaping.py's own identical comment -- suppresses this script's own popup
     # window only when launched from run_session.py, which shows the same data in its own window.
@@ -636,7 +687,10 @@ main_attempts = 0               # main-trial attempts (no warm-up, no repeats), 
 main_premature = 0              # ...and how many of them were premature
 consecutive_aborts = 0          # premature trials in a row (any type)
 last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
-main_trial_correct = []         # bools, MAIN trials only -- feeds accuracy_aos + sub-chance check
+main_trial_correct = []         # bools, MAIN responded trials (every gamma)
+main_correct_gamma1 = []        # ...gamma-1 main trials only: the > 70% gate (accuracy_aos) and the
+                                # sub-chance stop (2026-12-23, B1/B3: harder gammas don't make
+                                # Stage 4 harder to leave). Same list as above while two-sided is off.
 warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WARMUP_EXIT_ACCURACY,
                               VAR_WARMUP_EXIT_MAX_BIAS)
 fresh_trial_count = 0           # non-repeat trial draws so far this session
@@ -645,8 +699,18 @@ fresh_trial_count = 0           # non-repeat trial draws so far this session
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 my_bpod.register_value('HU_HISTORY_SEEDED', debiaser.seeded_trials)   # carried over from Stage 3/4
 choice_trials = []              # every responded trial, for the click-weight regression
-pending_repeat = False
-repeat_side = None
+n_aborts_dir_known = 0          # cue/jitter/pre_dot aborts whose turn direction is known...
+n_aborts_correct_dir = 0        # ...and of them, toward the correct side (abort-limit raise rule)
+# The next main trial's gamma, drawn BEFORE its clicks are built (they're built during this trial's
+# ITI, from the side alone -- trap D1): a fresh main trial uses it whether or not its audio was
+# prepared, so the draw never depends on the outcome. None = draw at the trial.
+planned_main_gamma = None
+main_correct_by_gamma = {}      # gamma -> [bools], main responded trials (session-end accuracy per gamma)
+main_attempts_by_gamma = {}     # gamma -> main attempts      } Part C of the 2026-12-23 spec:
+main_premature_by_gamma = {}    # gamma -> premature of them  } per-gamma premature rate and
+main_rt_by_gamma = {}           # gamma -> [s], response times } median RT (correct + error)
+hold_trials_at_final = 0        # attempts whose hold scale was already at the 0.55s ceiling...
+clean_holds_at_final = 0        # ...and of them, held without a break (the two-sided switch-on rule)
 
 
 warmup_exit_logged = False
@@ -679,12 +743,60 @@ def _register_clicks_played(stop_t, audio_start_t, trial_clicks, cap_s=VAR_STIM_
     return click_stop_s
 
 
-def _make_trial_audio(side):
-    """ This stage's click train for `side`: ((trial_clicks, stim_seed, stim_resamples), stereo
-    waveform). Depends only on the side (fixed durations, per-session level), so the next trial's
-    can be built for both sides before its side is drawn. """
-    clicks = click_train.draw_trial_clicks_with_cue(
-        'AOS', side, VAR_STIM_DURATION_S)
+def _note_abort_direction(events, state_start, side):
+    """ A premature turn that crossed an in-trial abort threshold: was it toward the correct side?
+    (the rewarded turn: the negative crossing for R clicks, positive for L -- as rewarded_event).
+    Feeds the abort-limit raise rule (staircase.next_cue_abort_threshold, 2026-12-22). Registers
+    ABORT_DIRECTION_CORRECT; nothing if the entry wasn't an abort event (e.g. PC_NotStill).
+    Returns True / False, or None when the direction isn't known. """
+    global n_aborts_dir_known, n_aborts_correct_dir
+    ev = triggering_event(events, state_start, [wheel_abort_event_neg, wheel_abort_event_pos])
+    if ev is None:
+        return None
+    correct = ev == (wheel_abort_event_neg if side == 'R' else wheel_abort_event_pos)
+    n_aborts_dir_known += 1
+    n_aborts_correct_dir += int(correct)
+    runner.register('ABORT_DIRECTION_CORRECT', bool(correct))
+    return bool(correct)
+
+
+def _staircase_premature(direction_correct):
+    """ The response staircase on a premature trial (2026-12-22, per instruction: "the response
+    threshold should rise even in cases where aborts happen deliberately"): an early turn toward the
+    correct side counts as a response (the trial still aborts and costs 7s); one toward the wrong
+    side breaks the run of 20; a movement of unknown direction (the PC stillness check just before
+    the dot) neither counts nor breaks it. Registers STAIRCASE_COUNT = response / break / skip. """
+    if direction_correct is None:
+        runner.register('STAIRCASE_COUNT', 'skip')
+        return
+    threshold_obj.record_outcome(success=bool(direction_correct))
+    runner.register('STAIRCASE_COUNT', 'response' if direction_correct else 'break')
+
+
+def _draw_honest_clicks(side, gamma):
+    """ gamma 1: draw_trial_clicks_with_cue('AOS', ...) exactly as before (>= 1 click on its side).
+    gamma < 1 (two-sided, 2026-12-22): redrawn until the correct side has at least
+    staircase.STAGE4_HONEST_MARGIN more clicks than the other inside the cue (honest trains, as
+    planned for Stage 5). Returns (trial_clicks, stim_seed, stim_resamples, gamma, n_redraws). """
+    level = click_train.LEVEL_BY_GAMMA[gamma]
+    for n_redraws in range(1000):
+        clicks, seed, resamples = click_train.draw_trial_clicks_with_cue(
+            level, side, VAR_STIM_DURATION_S)
+        if gamma >= 1.0:
+            return clicks, seed, resamples, gamma, 0
+        n_l = sum(1 for t in clicks['left_times'] if t < VAR_STIM_DURATION_S)
+        n_r = sum(1 for t in clicks['right_times'] if t < VAR_STIM_DURATION_S)
+        if ((n_r - n_l) if side == 'R' else (n_l - n_r)) >= staircase.STAGE4_HONEST_MARGIN:
+            return clicks, seed, resamples, gamma, n_redraws
+    raise RuntimeError('no honest gamma-{0} train after 1000 draws'.format(gamma))
+
+
+def _make_trial_audio(side, gamma=1.0):
+    """ This stage's click train for `side` at `gamma`: ((trial_clicks, stim_seed, stim_resamples,
+    gamma, n_redraws), stereo waveform). Depends only on the side and the gamma (fixed durations,
+    per-session level), so the next trial's can be built for both sides before its side is drawn,
+    once its gamma is fixed. """
+    clicks = _draw_honest_clicks(side, gamma)
     # Warmup attenuation is a multiplier ON TOP of the calibrated base amplitude (dB below the
     # calibrated target), not a substitute for it.
     attenuation_mult = (10 ** (-VAR_CLICK_ATTENUATION_DB / 20.0)
@@ -713,8 +825,8 @@ while True:
     if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:
         session_end_reason = 'no_choice_5min'
         break
-    if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
-        recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
+    if len(main_correct_gamma1) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
+        recent = main_correct_gamma1[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
         blocks = [recent[i:i + VAR_SUBCHANCE_BLOCK_SIZE]
                   for i in range(0, len(recent), VAR_SUBCHANCE_BLOCK_SIZE)]
         if all((sum(b) / float(len(b))) < 0.5 for b in blocks):
@@ -742,22 +854,21 @@ while True:
                 (VAR_DOT_EDGE_FRACTION * (screen_width_px / 2.0)) / cur_response_threshold_deg)
             dot.set_deg_to_px_gain(dot_gain)
 
-        if pending_repeat:
-            trial_type = 'repeat'
-            side = repeat_side
-            # A post-abort repeat re-offers the same side deterministically, not a probabilistic
-            # draw -- p_right_target is 1.0/0.0 accordingly (feeds the sidebias plot's target line).
-            p_right_target = 1.0 if side == 'R' else 0.0
-            pending_repeat = False
+        # Every trial is a fresh draw since 2026-12-22 (per instruction): an abort no longer
+        # re-offers the same side (TRIAL_TYPE='repeat' is gone from Stage 4).
+        fresh_trial_count += 1
+        trial_type = 'warmup' if warmup.next_is_warmup() else 'main'
+        if trial_type == 'main' and warmup.n_drawn and not warmup_exit_logged:
+            _log_warmup_exit()
+        side = debiaser.next_side(np.random)
+        p_right_target = debiaser.last['p_right']
+        if trial_type == 'main':
+            gamma = (planned_main_gamma if planned_main_gamma is not None
+                     else staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random, GAMMA_MIX_STEP))
         else:
-            fresh_trial_count += 1
-            trial_type = 'warmup' if warmup.next_is_warmup() else 'main'
-            if trial_type == 'main' and warmup.n_drawn and not warmup_exit_logged:
-                _log_warmup_exit()
-            side = debiaser.next_side(np.random)
-            p_right_target = debiaser.last['p_right']
-        hu_e = ((debiaser.last['e_right'], debiaser.last['e_left']) if trial_type != 'repeat'
-                else (None, None))
+            gamma = 1.0   # warm-up: one-sided
+        planned_main_gamma = None
+        hu_e = (debiaser.last['e_right'], debiaser.last['e_left'])
 
         if quiescence_unlocked:
             quiescence_scale_this_trial = quiescence_obj.current_s
@@ -774,19 +885,36 @@ while True:
         # Bpod's HiFiSound2AFC_TrialManager); the first trial, or one after a trial whose outcome
         # the PC never saw, builds it here and uploads it during its own WaitQuiescence (slot 0).
         prepared = next_audio.take(side)
+        if prepared is not None and prepared[0][3] != gamma:
+            # Built for another gamma (two-sided only: the warm-up's end): rebuild here
+            # and upload during WaitQuiescence, like a first trial.
+            runner.register('AUDIO_GAMMA_MISMATCH', prepared[0][3])
+            prepared = None
         if prepared is not None:
-            (trial_clicks, stim_seed, stim_resamples), cue_slot, prep_ms, prep_wait_ms = prepared
+            (trial_clicks, stim_seed, stim_resamples, _g, n_redraws), cue_slot, prep_ms, prep_wait_ms = prepared
             trial_wave = None
             runner.register('AUDIO_PREP_MS', round(prep_ms, 1))
             runner.register('AUDIO_PREP_WAIT_MS', round(prep_wait_ms, 1))
         else:
-            (trial_clicks, stim_seed, stim_resamples), trial_wave = _make_trial_audio(side)
+            (trial_clicks, stim_seed, stim_resamples, _g, n_redraws), trial_wave = _make_trial_audio(side, gamma)
             cue_slot = 0
+        if os.environ.get('SOAK_ASSERTS') == '1':
+            # Soak only (2026-12-23): the logged gamma is the gamma played -- the train in hand was
+            # generated at that gamma's rates, for this trial's side.
+            _r_high, _r_low = click_train._rates_for_gamma(gamma, click_train.VAR_TOTAL_RATE_HZ)
+            _want = (_r_low, _r_high) if side == 'R' else (_r_high, _r_low)
+            assert _g == gamma, ('prepared gamma', _g, gamma)
+            assert (abs(trial_clicks['nominal_r_left'] - _want[0]) < 1e-9
+                    and abs(trial_clicks['nominal_r_right'] - _want[1]) < 1e-9), (
+                'played rates', trial_clicks['nominal_r_left'], trial_clicks['nominal_r_right'], gamma, side)
         runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
+        runner.register('GAMMA', gamma if side == 'R' else -gamma)   # signed, + = right (2026-12-23)
+        if gamma < 1.0:
+            runner.register('N_REDRAWS', n_redraws)
 
         runner.register('TRIAL_TYPE', trial_type)
         runner.register('TRIAL_SIDE', side)
-        if trial_type != 'repeat':
+        if True:   # every trial is a fresh draw (no repeats since 2026-12-22)
             runner.register('P_RIGHT_TARGET', round(debiaser.last['p_right'], 4))
             runner.register('P_RIGHT_DRAW', round(debiaser.last['prob_right'], 4))
             runner.register('E_RIGHT', round(debiaser.last['e_right'], 4))
@@ -815,8 +943,8 @@ while True:
         runner.register('ITI_S', iti_this_trial)
         runner.register('CLICK_LEVEL_ATTENUATED', _click_attenuation_remaining > 0)
 
-        print("Trial {0} ({1}): side={2}, n_L={3}, n_R={4}".format(
-            trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right']), flush=True)
+        print("Trial {0} ({1}): side={2}, gamma={5:g}, n_L={3}, n_R={4}".format(
+            trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right'], gamma), flush=True)
 
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
         abort_iti_after_flash_s = abort_timeout_this_trial - VAR_ABORT_FLASH_S   # flash + this = 7s
@@ -1084,8 +1212,12 @@ while True:
             audio_uploaded.set()   # uploaded during the previous trial's ITI
         else:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
+        # The next main trial's gamma is drawn now, before its clicks are built (trap D1). Built for
+        # gamma 1 while the warm-up is still running; a mismatch only costs an upload in WaitQuiescence.
+        planned_main_gamma = staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random, GAMMA_MIX_STEP)
+        _build_gamma = planned_main_gamma if warmup.exit_reason is not None else 1.0
         next_audio.prepare_after_outcome(
-            _make_trial_audio,
+            lambda s, g=_build_gamma: _make_trial_audio(s, g),
             # An abort (AbortPunish / PrematurePunish) is marked by SOFTCODE_ABORT_FLASH, which
             # outcome_reached() doesn't know about.
             lambda: (outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
@@ -1106,6 +1238,13 @@ while True:
         n_breaks = runner.quiescence_breaks
         last_initiation_time = host_clock.now()
         if quiescence_unlocked:
+            # hold fidelity at the final hold (the two-sided switch-on rule): this attempt's hold was
+            # drawn at the ceiling scale; clean = no break. Counted exactly like the staircase's own
+            # success/failure on the next line.
+            if (quiescence_scale_this_trial is not None
+                    and quiescence_scale_this_trial >= staircase.STAGE4_QUIESCENCE_CEILING_S - 1e-9):
+                hold_trials_at_final += 1
+                clean_holds_at_final += int(n_breaks == 0)
             quiescence_obj.record_outcome(success=(n_breaks == 0))
 
         decision_thread.join(timeout=3.0)
@@ -1151,12 +1290,14 @@ while True:
         total_attempts += 1
         if trial_type == 'main':
             main_attempts += 1
+            main_attempts_by_gamma[gamma] = main_attempts_by_gamma.get(gamma, 0) + 1
 
         if aborted:
             total_aborts += 1
             total_premature += 1
             if trial_type == 'main':
                 main_premature += 1
+                main_premature_by_gamma[gamma] = main_premature_by_gamma.get(gamma, 0) + 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
             abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
@@ -1173,12 +1314,11 @@ while True:
             register_trial_timing(runner, render, quiescence_duration_this_trial, n_breaks, None,
                                   cue_visited, cue_send_t, response_state='WheelDotPeriod')
 
-            pending_repeat = True
-            repeat_side = side
-            threshold_obj.record_outcome(success=False)   # breaks the run of 20 responses only
+            _staircase_premature(_note_abort_direction(cue_result.get('events', {}),
+                                                       cue_visited['WheelAbort'][-1][0], side))
 
-            print("Trial {0}: Abort ({1} epoch) -- re-offering side {2} next trial.".format(
-                trial, abort_epoch, side), flush=True)
+            print("Trial {0}: Abort ({1} epoch) -- next trial draws a fresh side.".format(
+                trial, abort_epoch), flush=True)
 
             bench_plots.add_trial(side, 0.0, cur_response_threshold_deg, 'Abort',
                                    lick_times_abs=cue_lick_times_abs, trial_type=trial_type,
@@ -1187,7 +1327,7 @@ while True:
                                    quiescence_s=quiescence_scale_this_trial,
                                    click_times_l=trial_clicks['left_times'],
                                    click_times_r=trial_clicks['right_times'],
-                                   click_stop_s=click_stop_s)
+                                   click_stop_s=click_stop_s, gamma=gamma)
             continue
 
         if not decision_result.get('ran', False):
@@ -1234,9 +1374,10 @@ while True:
             total_premature += 1
             if trial_type == 'main':
                 main_premature += 1
+                main_premature_by_gamma[gamma] = main_premature_by_gamma.get(gamma, 0) + 1
             consecutive_aborts += 1
-            pending_repeat = True
-            repeat_side = side
+            # direction known only when an abort event (not PC_NotStill) entered MovedBeforeDot
+            _staircase_premature(_note_abort_direction(choice_events, visited['MovedBeforeDot'][-1][0], side))
             runner.register('PREMATURE_TYPE', premature_type)
         else:
             consecutive_aborts = 0
@@ -1245,9 +1386,13 @@ while True:
 
         # Response staircase: "success" = cleared the threshold at all (a genuine response, correct
         # or incorrect) -- same convention as Stage 2 and the former Stage 5, not gated on
-        # correctness. Anything else only breaks the run (step_down=False); a cue-period abort
-        # records its failure above, before it `continue`s.
-        threshold_obj.record_outcome(success=outcome_state in ('Reward', 'ErrorConsumption'))
+        # correctness. Timeouts and DotTimeout only break the run (step_down=False). Premature
+        # trials are handled by _staircase_premature() (above, and for cue aborts before they
+        # `continue`): a deliberate early turn toward the correct side counts as a response.
+        if premature_type is None:
+            threshold_obj.record_outcome(success=outcome_state in ('Reward', 'ErrorConsumption'))
+            runner.register('STAIRCASE_COUNT', 'response' if outcome_state in ('Reward', 'ErrorConsumption')
+                            else 'break')
 
         if outcome_state == 'Reward':
             response = side
@@ -1260,13 +1405,14 @@ while True:
 
         # The debiaser (D6, 2026-12-18, as Stage 3): responses, and a response timeout as an error
         # on its side; never an abort, a premature turn or DotTimeout. Stage 4 has no correction
-        # trials; a repeat after an abort is recorded like any other trial.
+        # trials, and no repeats after an abort (since 2026-12-22).
         hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)
         if hu_entry is not None:
             debiaser.record(*hu_entry)
         if correct is not None:
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
-                                  'fit': trial_type == 'main'})
+                                  'fit': trial_type == 'main',
+                                  'click_diff': n_cue_r - n_cue_l})   # B4, 2026-12-23
 
         # accuracy_aos (session end) is conditional on a genuine L/R response -- a NoResponse
         # trial contributes to neither the numerator nor denominator here (it's already a
@@ -1277,6 +1423,9 @@ while True:
         if trial_type == 'main' and correct is not None:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
+            main_correct_by_gamma.setdefault(gamma, []).append(bool(correct))
+            if gamma >= 1.0:
+                main_correct_gamma1.append(bool(correct))
 
         # When the click train stopped (the 0.5s cue's end; CueComplete's STOP), and how many
         # clicks the animal heard.
@@ -1330,6 +1479,8 @@ while True:
         response_time_s = (visited[outcome_state][-1][0]
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
+        if trial_type == 'main' and response_time_s is not None:
+            main_rt_by_gamma.setdefault(gamma, []).append(response_time_s)
 
         # Display only: the turn's rotary sign for the movement raster (a right turn, response 'R',
         # is the negative crossing: rewarded_event for R clicks is left_event).
@@ -1343,7 +1494,7 @@ while True:
                                quiescence_s=quiescence_scale_this_trial,
                                click_times_l=trial_clicks['left_times'],
                                click_times_r=trial_clicks['right_times'],
-                               click_stop_s=click_stop_s)
+                               click_stop_s=click_stop_s, gamma=gamma)
 
     except Exception as err:
         print("Trial {0} FAILED: {1}".format(trial, err), flush=True)
@@ -1363,8 +1514,11 @@ print("Session ending: {0}".format(session_end_reason or 'Stop/Kill/crash (see l
 
 # --- session-end bookkeeping: advancement gate + click-attenuation countdown -------------------------
 
-accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
-                if main_trial_correct else 0.0)
+# The gate's accuracy: gamma-1 main trials only (2026-12-23, B1); every main trial while two-sided
+# clicks are off.
+accuracy_aos = (sum(main_correct_gamma1) / float(len(main_correct_gamma1))
+                if main_correct_gamma1 else 0.0)
+runner.register('ACC_GAMMA1', round(accuracy_aos, 4) if main_correct_gamma1 else None)
 abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
 # Premature = every turn before the dot (cue/jitter wheel aborts + pre_dot), as Stage 3.
 # PREMATURE_RATE: all attempts (Stage 3's meaning); PREMATURE_RATE_MAIN: main-trial attempts only
@@ -1376,7 +1530,8 @@ runner.register('PREMATURE_RATE_MAIN', round(premature_rate_main, 4))
 runner.register('MAIN_ATTEMPTS', main_attempts)
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
-click_fit = choice_regression.fit_choice_regression(choice_trials)
+# S = the cue's right-minus-left click count, unit SD (2026-12-23, B4), not the side +-1
+click_fit = choice_regression.fit_choice_regression(choice_trials, stim_key='click_diff')
 click_criterion_met = bool(click_fit and click_fit['criterion_met'])
 if click_fit:
     runner.register('CLICK_WEIGHT', round(click_fit['b_click'], 4))
@@ -1391,6 +1546,59 @@ this_session_gates_met = staircase.stage4_gates_met(
     click_criterion_met=click_criterion_met,
     response_threshold_fraction=threshold_obj.current_fraction,
     quiescence_s=quiescence_obj.current_s if quiescence_unlocked else None)
+# Since 2026-12-22 Stage 4 is only done after a qualifying session WITH two-sided clicks; since
+# 2026-12-23 at the uniform gamma mix.
+this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON
+                              and GAMMA_MIX_STEP == staircase.STAGE4_GAMMA_MIX_LAST_STEP)
+
+# Per gamma (Part C, 2026-12-23): main attempts, accuracy (main responded trials), premature rate
+# (main attempts), median response time (dot -> crossing, correct and error). Keys _100/_80/_65.
+gamma_summary = []
+for _g in sorted(main_attempts_by_gamma, reverse=True):
+    _k = int(round(_g * 100))
+    _n = main_attempts_by_gamma[_g]
+    _c = main_correct_by_gamma.get(_g, [])
+    _rt = main_rt_by_gamma.get(_g, [])
+    _acc = round(sum(_c) / float(len(_c)), 4) if _c else None
+    _prem = round(main_premature_by_gamma.get(_g, 0) / float(_n), 4)
+    _mrt = round(float(np.median(_rt)), 4) if _rt else None
+    runner.register('MAIN_TRIALS_GAMMA_{0}'.format(_k), _n)
+    if _acc is not None:
+        runner.register('ACCURACY_GAMMA_{0}'.format(_k), _acc)
+    runner.register('PREMATURE_RATE_GAMMA_{0}'.format(_k), _prem)
+    if _mrt is not None:
+        runner.register('MEDIAN_RT_GAMMA_{0}'.format(_k), _mrt)
+    gamma_summary.append((_g, _n, _acc, _prem, _mrt))
+hold_clean_fraction = (clean_holds_at_final / float(hold_trials_at_final)) if hold_trials_at_final else None
+runner.register('HOLD_TRIALS_AT_FINAL', hold_trials_at_final)
+if hold_clean_fraction is not None:
+    runner.register('HOLD_CLEAN_FRACTION_AT_FINAL', round(hold_clean_fraction, 4))
+two_sided_next, two_sided_reason = staircase.next_two_sided(TWO_SIDED_ON, hold_trials_at_final,
+                                                            clean_holds_at_final)
+runner.register('TWO_SIDED_NEXT', two_sided_next)
+runner.register('TWO_SIDED_REASON', two_sided_reason)
+state.set('two_sided_clicks_on', two_sided_next)
+# The gamma mix's step for the next session (only moves while two-sided clicks are on).
+gamma_mix_next, gamma_mix_reason = GAMMA_MIX_STEP, 'two_sided_off'
+if TWO_SIDED_ON:
+    _c65 = main_correct_by_gamma.get(0.65, [])
+    gamma_mix_next, gamma_mix_reason = staircase.next_gamma_mix_step(
+        GAMMA_MIX_STEP, session_trial_count, len(_c65), sum(_c65))
+    runner.register('GAMMA_MIX_STEP_NEXT', gamma_mix_next)
+    runner.register('GAMMA_MIX_STEP_REASON', gamma_mix_reason)
+state.set('gamma_mix_step', gamma_mix_next)
+
+# The in-trial abort limit for the next session (2026-12-22): raised when the early turns were
+# controlled, i.e. mostly toward the correct side.
+cue_abort_next_deg, cue_abort_reason = staircase.next_cue_abort_threshold(
+    VAR_CUE_ABORT_THRESHOLD_DEG, n_aborts_correct_dir, n_aborts_dir_known,
+    threshold_obj.current_fraction * VAR_THRESHOLD_FINAL_DEG)
+runner.register('ABORTS_DIR_KNOWN', n_aborts_dir_known)
+runner.register('ABORTS_CORRECT_DIR', n_aborts_correct_dir)
+runner.register('CUE_ABORT_THRESHOLD_NEXT_DEG', cue_abort_next_deg)
+runner.register('CUE_ABORT_THRESHOLD_REASON', cue_abort_reason)
+state.set('in_trial_threshold_deg', cue_abort_next_deg)
+
 history = state.get('stage4_sessions_history')
 history.append(this_session_gates_met)
 state.set('stage4_sessions_history', history[-3:])
@@ -1426,7 +1634,7 @@ if QUIESCENCE_STARTED_HERE:
     state.set('quiescence_unlocked', True)
 state.save()
 
-print("Session: {0} main trials, accuracy(AOS)={1:.1%}, premature rate={2:.1%} on main trials "
+print("Session: {0} main trials, accuracy(gamma 1, the gate's)={1:.1%}, premature rate={2:.1%} on main trials "
       "({3:.1%} on all attempts; wheel aborts {4:.1%}), gates_met={5}".format(
           session_trial_count, accuracy_aos, premature_rate_main, premature_rate, abort_rate,
           this_session_gates_met), flush=True)
@@ -1435,6 +1643,29 @@ print("Response threshold {0:.1f}deg = {1:.0%} of final (target {2:.0%}); hold s
     staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
     '{0:.3f}s (target {1:.2f}s)'.format(quiescence_obj.current_s, staircase.STAGE4_QUIESCENCE_CEILING_S)
     if quiescence_unlocked else 'fixed (quiescence never unlocked)'), flush=True)
+print("Clicks: {0}".format(
+    'two-sided (gamma mix {0})'.format(', '.join('{0:g}: {1:.0%}'.format(g, p) for g, p in _mix_now))
+    if TWO_SIDED_ON else 'one-sided (gamma 1)'), flush=True)
+if TWO_SIDED_ON:
+    print("Gamma mix step {0}/{1}; next session: step {2} ({3})".format(
+        GAMMA_MIX_STEP, staircase.STAGE4_GAMMA_MIX_LAST_STEP, gamma_mix_next, gamma_mix_reason), flush=True)
+for _g, _n, _acc, _prem, _mrt in gamma_summary:
+    print("  gamma {0:g}: {1} main trials, accuracy {2}, premature {3:.0%}, median RT {4}".format(
+        _g, _n, '-' if _acc is None else '{0:.0%}'.format(_acc), _prem,
+        '-' if _mrt is None else '{0:.3f}s'.format(_mrt)), flush=True)
+print("Hold at {0:.2f}s: {1} attempts, {2} clean ({3}); two-sided clicks next session: {4} ({5})".format(
+    staircase.STAGE4_QUIESCENCE_CEILING_S, hold_trials_at_final, clean_holds_at_final,
+    '-' if hold_clean_fraction is None else '{0:.0%}'.format(hold_clean_fraction),
+    'ON' if two_sided_next else 'off', two_sided_reason), flush=True)
+if two_sided_next and not TWO_SIDED_ON:
+    print("Two-sided clicks switched ON from the next session (hold reached with >= {0:.0%} clean "
+          "holds over >= {1} attempts)".format(staircase.STAGE4_TWO_SIDED_MIN_CLEAN_HOLD,
+                                               staircase.STAGE4_TWO_SIDED_MIN_HOLD_TRIALS), flush=True)
+print("Early turns of known direction: {0}, toward the correct side: {1} ({2}); in-trial abort limit "
+      "next session: {3:.1f}deg ({4})".format(
+          n_aborts_dir_known, n_aborts_correct_dir,
+          '{0:.0%}'.format(n_aborts_correct_dir / float(n_aborts_dir_known)) if n_aborts_dir_known else '-',
+          cue_abort_next_deg, cue_abort_reason), flush=True)
 if click_fit:
     print("Click weight {0:.2f} (z {1:.1f}), previous-choice weight {2:.2f}, win-stay weight {3:.2f} "
           "over {4} trials -- click criterion {5}".format(
@@ -1442,9 +1673,9 @@ if click_fit:
               click_fit['n'], 'MET' if click_criterion_met else 'not met'), flush=True)
 else:
     print("Click weight: too few main trials to fit -- criterion not met", flush=True)
-print("STAGE 4 DONE (1 qualifying session; last built stage): {0}".format(
+print("STAGE 4 DONE (1 qualifying session with two-sided clicks; last built stage): {0}".format(
     "yes" if advance_ready else "no"), flush=True)
-if accuracy_aos <= 0.5 and len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE:
+if accuracy_aos <= 0.5 and len(main_correct_gamma1) >= VAR_SUBCHANCE_BLOCK_SIZE:
     print("NOTE: accuracy is at or below chance -- per the doc's Tag J, before declaring a "
           "non-learner: (1) verify per-rig speaker SPL calibration measured at the head position, "
           "(2) inspect ears for infection, (3) confirm response to a brief supra-threshold "

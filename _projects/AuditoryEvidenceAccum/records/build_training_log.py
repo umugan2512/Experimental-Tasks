@@ -131,6 +131,30 @@ SESSION_VAL_FIELDS = [
     ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
     ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
     ('dot_diameter_px', 'DOT_DIAMETER_PX', 'num', 'first'),   # 600 since 2026-12-21 (480 before)
+    # 2026-12-22: Stage 4 two-sided clicks (gamma 1 / 0.8) and the hold-fidelity rule that turns them on
+    ('two_sided_on', 'TWO_SIDED_ON', 'str', 'first'),
+    ('two_sided_next', 'TWO_SIDED_NEXT', 'str', 'last'),
+    ('hold_clean_fraction', 'HOLD_CLEAN_FRACTION_AT_FINAL', 'num', 'last'),
+    ('accuracy_gamma_100', 'ACCURACY_GAMMA_100', 'num', 'last'),
+    ('accuracy_gamma_80', 'ACCURACY_GAMMA_80', 'num', 'last'),
+    ('accuracy_gamma_65', 'ACCURACY_GAMMA_65', 'num', 'last'),
+    # 2026-12-23: per-gamma summary (Stage 4) and the gate's gamma-1 accuracy
+    ('acc_gamma1', 'ACC_GAMMA1', 'num', 'last'),
+    ('gamma_mix_step', 'GAMMA_MIX_STEP', 'num', 'first'),
+    ('gamma_mix_step_next', 'GAMMA_MIX_STEP_NEXT', 'num', 'last'),
+    ('stage4_gamma_mix', 'STAGE4_GAMMA_MIX', 'str', 'first'),
+    ('main_trials_gamma_100', 'MAIN_TRIALS_GAMMA_100', 'num', 'last'),
+    ('main_trials_gamma_80', 'MAIN_TRIALS_GAMMA_80', 'num', 'last'),
+    ('main_trials_gamma_65', 'MAIN_TRIALS_GAMMA_65', 'num', 'last'),
+    ('premature_rate_gamma_100', 'PREMATURE_RATE_GAMMA_100', 'num', 'last'),
+    ('premature_rate_gamma_80', 'PREMATURE_RATE_GAMMA_80', 'num', 'last'),
+    ('premature_rate_gamma_65', 'PREMATURE_RATE_GAMMA_65', 'num', 'last'),
+    ('median_rt_gamma_100', 'MEDIAN_RT_GAMMA_100', 'num', 'last'),
+    ('median_rt_gamma_80', 'MEDIAN_RT_GAMMA_80', 'num', 'last'),
+    ('median_rt_gamma_65', 'MEDIAN_RT_GAMMA_65', 'num', 'last'),
+    # 2026-12-22: Stage 4's in-trial abort limit, raised when early turns are controlled
+    ('cue_abort_threshold_next_deg', 'CUE_ABORT_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    ('aborts_correct_dir', 'ABORTS_CORRECT_DIR', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -158,6 +182,9 @@ STATE_KEY_COLUMNS = {
     'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
     'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
     'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
+    'two_sided_clicks_on': 'two_sided_next',   # Stage 4, since 2026-12-22
+    'gamma_mix_step': 'gamma_mix_step_next',   # Stage 4, since 2026-12-23
+    'in_trial_threshold_deg': 'cue_abort_threshold_next_deg',   # Stage 4 writes it since 2026-12-22
 }
 
 
@@ -244,6 +271,14 @@ def _counts_attempt(protocol_name, trial):
             or session_csv_parser.is_attempt_start(trial))
 
 
+def _format_gamma_counts(gamma_counts):
+    """ '1 (40), 0.8 (21), 0.65 (19)': the gammas a session played, easiest first, with attempts;
+    None when there were none (Stages 1/2). """
+    if not gamma_counts:
+        return None
+    return ', '.join('{0:g} ({1})'.format(g, n) for g, n in sorted(gamma_counts.items(), reverse=True))
+
+
 def summarize_session(path, parsed=None):
     """ Parses one session CSV and returns a flat dict of everything the training log wants for
     one row, or None if the file has no recognizable protocol name OR the protocol has no
@@ -286,6 +321,7 @@ def summarize_session(path, parsed=None):
     warmup_trial_count = repeat_trial_count = 0
     main_trial_total = main_trial_correct_count = 0
     aborts_quiescence = aborts_cue = aborts_delay = aborts_response = 0
+    gamma_counts = {}   # |GAMMA| -> attempts (Stage 3/4, 2026-12-23): which gammas were played
 
     # Consumed water uses the same rule as the Stage 1/2 water cap (water_tracker.py): a drop counts
     # once the animal licks after it was delivered, even if that lick lands in a later trial.
@@ -303,11 +339,20 @@ def summarize_session(path, parsed=None):
         water.record_trial(session_csv_parser.lick_ins(trial), reward_start)
         trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4's own custom VAL -- absent (None)
                                                           # for Stage 1/2 and full_protocol_lookback_test
+        # 'Accuracy (gamma=1.0)': gamma-1 main trials only (Stage 4 mixes gammas since 2026-12-22;
+        # its gate uses gamma 1 since 2026-12-23). No GAMMA = gamma 1.
+        _g1 = True
+        if trial['vals'].get('GAMMA') is not None:
+            try:
+                _gg = trial['vals']['GAMMA']
+                _g1 = abs(float(_gg[-1] if isinstance(_gg, list) else _gg)) >= 1.0
+            except (TypeError, ValueError):
+                _g1 = True
         if outcome == 'rewarded':
             reward_count += 1
             if consumed:
                 consumed_reward_count += 1
-            if trial_type == 'main':
+            if trial_type == 'main' and _g1:
                 main_trial_total += 1
                 main_trial_correct_count += 1
         elif outcome == 'withheld':
@@ -316,7 +361,7 @@ def summarize_session(path, parsed=None):
             no_movement_count += 1
         elif outcome == 'incorrect':
             incorrect_count += 1
-            if trial_type == 'main':
+            if trial_type == 'main' and _g1:
                 main_trial_total += 1
         elif outcome == 'aborted':
             wheel_abort_count += 1
@@ -337,6 +382,14 @@ def summarize_session(path, parsed=None):
 
         # One count per attempt: with attempt values, every machine of an attempt (Stage 3/4: cue
         # and choice) carries its TRIAL_TYPE, so count it at the attempt's first machine only.
+        if protocol_name in _ATTEMPT_VAL_PROTOCOLS and _counts_attempt(protocol_name, trial):
+            _gv = trial['vals'].get('GAMMA')
+            _gv = _gv[-1] if isinstance(_gv, list) else _gv
+            try:   # no GAMMA (every Stage 3 session, Stage 4 before 2026-12-22): one-sided, gamma 1
+                _gk = abs(float(_gv)) if _gv is not None else 1.0
+            except (TypeError, ValueError):
+                _gk = 1.0
+            gamma_counts[_gk] = gamma_counts.get(_gk, 0) + 1
         if trial_type == 'warmup' and _counts_attempt(protocol_name, trial):
             warmup_trial_count += 1
         elif trial_type == 'repeat' and _counts_attempt(protocol_name, trial):
@@ -438,6 +491,8 @@ def summarize_session(path, parsed=None):
                                  and _counts_attempt(protocol_name, t))
     return dict(_session_val_fields(trials, session_vals), **{
         'correction_trial_count': correction_trial_count,
+        'gamma_counts': gamma_counts,
+        'gamma_levels_tested': _format_gamma_counts(gamma_counts),
         'session_started': session_started,
         'started_dt': started_dt,
         'ended_dt': ended_dt,
@@ -684,6 +739,12 @@ def combine_group(group):
     vals['withheld_pct'] = (round(100.0 * sum(s['withheld_count'] for s in group) / responded2, 1)
                             if responded2 and first['protocol'] == 'stage2_threshold_staircase' else None)
     vals['correction_trial_count'] = sum(s.get('correction_trial_count', 0) for s in group)
+    _gc = {}
+    for s in group:
+        for g, n in (s.get('gamma_counts') or {}).items():
+            _gc[g] = _gc.get(g, 0) + n
+    vals['gamma_counts'] = _gc
+    vals['gamma_levels_tested'] = _format_gamma_counts(_gc)
     return dict(vals, **{
         'session_started': '; '.join(s['session_started'] for s in group),
         'protocol': first['protocol'],
@@ -851,10 +912,32 @@ COLUMNS = [
     ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
     ('stage4_rules', 'Stage 4 rules'),
-    ('premature_rate_main', 'Premature rate, main trials (Stage 4)'),
+    ('premature_rate_main', 'Premature rate, main trials'),   # Stage 4; Stage 3 since 2026-12-22
     ('abort_flash_on', 'Abort flash'),
     ('abort_flash_next', 'Abort flash next'),
     ('dot_diameter_px', 'Dot diameter (px)'),
+    ('two_sided_on', 'Two-sided clicks (Stage 4)'),
+    ('two_sided_next', 'Two-sided clicks next'),
+    ('gamma_levels_tested', 'Gamma levels tested'),   # 2026-12-23: |gamma| (attempts)
+    ('hold_clean_fraction', 'Clean holds at 0.55s'),
+    ('accuracy_gamma_100', 'Accuracy gamma 1 (Stage 4)'),
+    ('accuracy_gamma_80', 'Accuracy gamma 0.8 (Stage 4)'),
+    ('accuracy_gamma_65', 'Accuracy gamma 0.65 (Stage 4)'),
+    ('acc_gamma1', 'Accuracy gamma 1, gate (Stage 4)'),
+    ('gamma_mix_step', 'Gamma mix step'),
+    ('gamma_mix_step_next', 'Gamma mix step next'),
+    ('stage4_gamma_mix', 'Gamma mix (gamma:p)'),
+    ('main_trials_gamma_100', 'Main trials gamma 1'),
+    ('main_trials_gamma_80', 'Main trials gamma 0.8'),
+    ('main_trials_gamma_65', 'Main trials gamma 0.65'),
+    ('premature_rate_gamma_100', 'Premature rate gamma 1'),
+    ('premature_rate_gamma_80', 'Premature rate gamma 0.8'),
+    ('premature_rate_gamma_65', 'Premature rate gamma 0.65'),
+    ('median_rt_gamma_100', 'Median RT gamma 1 (s)'),
+    ('median_rt_gamma_80', 'Median RT gamma 0.8 (s)'),
+    ('median_rt_gamma_65', 'Median RT gamma 0.65 (s)'),
+    ('cue_abort_threshold_next_deg', 'Abort limit next (deg)'),
+    ('aborts_correct_dir', 'Early turns toward correct side'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),

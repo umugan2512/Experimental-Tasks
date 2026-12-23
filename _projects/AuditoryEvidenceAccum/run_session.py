@@ -925,6 +925,10 @@ class PlotFeeder(object):
             session_status['p_corr'] = _num('P_CORR')
             session_status['tail_mode'] = session_vals.get('CLICK_TAIL_MODE')
             session_status['asym_step'] = session_vals.get('ASYM_STEP')
+        if info['stage'] == 4:   # 2026-12-22: the session's click mode (checklist row)
+            session_status['two_sided_on'] = str(session_vals.get('TWO_SIDED_ON')) == 'True'
+            _step = _num('GAMMA_MIX_STEP')   # 2026-12-23
+            session_status['gamma_mix_step'] = int(_step) if _step is not None else None
         # Stage 4 only -- CLICK_LEVEL_ATTENUATED is a per-trial VAL, logged as the string
         # 'True'/'False' (see session_csv_parser's own str-vs-float VAL convention).
         click_attenuated = (first_trial_vals.get('CLICK_LEVEL_ATTENUATED')
@@ -1032,6 +1036,9 @@ class PlotFeeder(object):
             kwargs['quiescence_s'] = _val_float(av, 'QUIESCENCE_SCALE_S')
             kwargs['e_right'] = _val_float(av, 'E_RIGHT')   # Hu debiaser, fresh draws only
             kwargs['e_left'] = _val_float(av, 'E_LEFT')
+            gamma = _val_float(av, 'GAMMA')   # Stage 4 since 2026-12-22 (signed since 12-23)
+            if gamma is not None:
+                kwargs['gamma'] = abs(gamma)
             # The turn that ended the trial, as a rotary sign (the crossing's own threshold sign):
             # the movement raster plots it where the wheel went, not at the click side.
             turn_sign = _crossing_sign(trial, config)

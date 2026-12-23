@@ -50,7 +50,8 @@ ATTEMPT_KEYS = frozenset((
     'P_RIGHT_TARGET', 'P_RIGHT_DRAW', 'E_RIGHT', 'E_LEFT', 'F_RIGHT_EMPIRICAL', 'P_CORR',
     'FADE_STEP', 'ASYM_STEP', 'CLICK_TAIL_MODE', 'CLICK_LEVEL_ATTENUATED',
     'CUE_ABORT_THRESHOLD_DEG', 'RESPONSE_THRESHOLD_DEG', 'QUIESCENCE_DUR_S', 'QUIESCENCE_SCALE_S',
-    'ITI_S', 'DOT_ONSET_JITTER_S', 'AUDIO_SOURCE', 'AUDIO_PREP_MS', 'AUDIO_PREP_WAIT_MS'))
+    'ITI_S', 'DOT_ONSET_JITTER_S', 'AUDIO_SOURCE', 'AUDIO_PREP_MS', 'AUDIO_PREP_WAIT_MS',
+    'GAMMA', 'N_REDRAWS', 'AUDIO_GAMMA_MISMATCH'))   # Stage 4 two-sided clicks, 2026-12-22
 
 # --- per-protocol state/event meaning -- extend as new protocols (Stage 3+) are built ---------------
 

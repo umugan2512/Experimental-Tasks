@@ -17,7 +17,7 @@ cue) now also includes easy two-sided clicks, which used to belong to the old St
 | 2 | 2 | Turn-threshold staircase | yes |
 | 3 | 3 | Sound-to-side association, fading aids | yes |
 | 4 | 4 + 5 | Unaided trial; turn-threshold and trial-start-hold staircases; 0.5 s cue | yes |
-| **5** | 6 (+ easy part of 8) | Cue lengthens from 0.5 s to the final cue, with easy two-sided clicks (gamma 1 / 0.8 / 0.65) | no |
+| **5** | 6 (+ easy part of 8) | Cue lengthens from 0.5 s to the final cue, with easy two-sided clicks (gamma 1 / 0.8 / 0.65; at 0.5 s already in Stage 4 since 2026-12-22) | no |
 | **6** | 7 | Silent memory delay between cue and dot | no |
 | **7** | 8 | Harder gamma levels | no |
 | **8** | 9 | Full psychometric set | no |
@@ -66,7 +66,7 @@ The auditory click-train duration.
 | Stage | Within-session | Across-session |
 |---|---|---|
 | 1 / 2 | No auditory stimulus. | — |
-| 4 | **Fixed `0.50s`** since 2026-12-18 (D8, `VAR_STIM_DURATION_S`, Stage 4 only; 0.35s before). One-sided, clicks only during the cue (at least one on its side inside 0.5s); `N_CLICKS_CUE_L/R`, `CLICK_STOP_S` (≤ 0.5), `N_CLICKS_PLAYED` and the psychometric use the 0.5s window. The dot comes 0.55–0.75s after sound onset. | `stim_duration_s` is saved as 0.50; arriving from Stage 3 at 0.35 is logged once as `STIM_DURATION_CHANGED_FROM_S` (not a reset). |
+| 4 | **Fixed `0.50s`** since 2026-12-18 (D8, `VAR_STIM_DURATION_S` = `staircase.STAGE4_CUE_S`, Stage 4 only; 0.35s before). Two-sided clicks once the hold is reliable, since 2026-12-22 (see "Stage 4: two-sided clicks" below); before that one-sided, clicks only during the cue (at least one on its side inside 0.5s); `N_CLICKS_CUE_L/R`, `CLICK_STOP_S` (≤ 0.5), `N_CLICKS_PLAYED` and the psychometric use the 0.5s window. The dot comes 0.55–0.75s after sound onset. | `stim_duration_s` is saved as 0.50; arriving from Stage 3 at 0.35 is logged once as `STIM_DURATION_CHANGED_FROM_S` (not a reset). |
 | 3 | **Fixed `0.35s`** (`staircase.CUE_DURATION_S`, since 2026-11-11, spec A6/B3): Ott et al. 2024's stimulus duration, ~7 clicks at 20Hz instead of 5. The Stage 3/4 cue staircase (0.25 → 2.0s) is gone: it added a second change while direction was being learned, and with one-sided clicks only added same-side clicks. Every trial's train has at least one click on its side inside the window (`click_train_v2.draw_trial_clicks_with_cue()`, `STIM_RESAMPLES` when it redrew). Stage 3's train keeps playing after the window (the click tail, see "Stage 3" below). | Read only: a saved `stim_duration_s` other than 0.35s is registered as `STIM_DURATION_RESET_FROM_S`; never written. Cue extension is its own stage (Stage 5, not built). |
 
 ## 4. Cue-to-go delay ("Tag A", `DelayPeriod`)
@@ -168,7 +168,7 @@ re-present the same side with p = 0.80", which paid a lose-shift animal 62% with
 
 | Within-session | Across-session |
 |---|---|
-| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. **Stage 3 also records a response timeout as an error on its side** (since 2026-12-17, per instruction, `stage3_scaffold.debiaser_entry()`, `STAGE3_RULES='2026-12-17'`): an animal that freezes on one side's trials counts in that side's error rate and in the side fraction, instead of vanishing from both (which kept offering the frozen side: ~91% of trials for a mouse that always freezes on R and is perfect on L, now ~84%; ~79% → ~61% at 75% correct on L). A timeout is still not a choice: not in accuracy, the regression or the warm-up, and no correction trial follows it. Aborts and `DotTimeout` stay out. **Stage 4 does the same since 2026-12-18** (D6, `STAGE4_RULES`). The abort re-offer (same side again, `TRIAL_TYPE='repeat'`) is separate and stays. VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-4. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
+| Recomputed before every fresh draw; records every responded trial except Stage 3's correction trials. **Stage 3 also records a response timeout as an error on its side** (since 2026-12-17, per instruction, `stage3_scaffold.debiaser_entry()`, `STAGE3_RULES='2026-12-17'`): an animal that freezes on one side's trials counts in that side's error rate and in the side fraction, instead of vanishing from both (which kept offering the frozen side: ~91% of trials for a mouse that always freezes on R and is perfect on L, now ~84%; ~79% → ~61% at 75% correct on L). A timeout is still not a choice: not in accuracy, the regression or the warm-up, and no correction trial follows it. Aborts and `DotTimeout` stay out. **Stage 4 does the same since 2026-12-18** (D6, `STAGE4_RULES`). There is no abort re-offer any more (since 2026-12-22, per instruction, Stages 3 and 4): after an abort the next trial is an ordinary draw; until then the same side came again (`TRIAL_TYPE='repeat'`). VALs `P_RIGHT_TARGET` (p_R), `P_RIGHT_DRAW`, `E_RIGHT`, `E_LEFT`, `F_RIGHT_EMPIRICAL`. | The last 200 responded trials persist as `hu_debias_history`, shared by Stages 3-4. Stage 2's `DirectionRatioTracker` is a separate mechanism. |
 
 ## Stage 3: fading scaffolds (since 2026-11-11, spec A7)
 
@@ -176,7 +176,9 @@ Random sides from the Hu debiaser from trial 1, no side blocks: within a block t
 side predicts the next as well as the clicks (win-stay/lose-shift scored 93–98% without
 listening). Two aids fade one step per **qualifying session**: ≥ 100 responded main trials,
 **premature rate** < 30% (every premature trial — cue/jitter abort, `pre_dot` — over
-all attempts, warm-up included; `PREMATURE_RATE`; since 2026-12-16, it was the wheel-abort rate),
+**main-trial attempts only**, no warm-up or correction trials, `PREMATURE_RATE_MAIN`, since
+2026-12-22 per instruction; over all attempts, `PREMATURE_RATE`, still logged and still the
+abort-flash rule's figure, from 2026-12-16; the wheel-abort rate before that),
 click-weight criterion met (`stage3_scaffold.py`).
 
 | Step | `P_CORR` (correction trials) | Click tail until |
@@ -193,13 +195,37 @@ from 0.6 to 0.4; a saved step past 2 is clamped to 2.
 |---|---|
 | After an error the next trial repeats the side with p = `P_CORR`, fresh clicks (`TRIAL_TYPE='correction'`); correction trials are left out of accuracy, the regression, the sub-chance stop and the debiaser. Steps 0–1 (`'crossing'`): the click train (generated for cue + longest jitter + response window + 0.1s, 5.7s) keeps playing until the state that ends the trial sends the one HiFi STOP (`Reward`, `ErrorConsumption`, `NoResponse`, `DotTimeout`, `MovedBeforeDot`; `CueComplete` never does). Step 2 (`'cue_end'`): the train is the 0.35s cue, no STOP in the choice machine, `CLICK_STOP_S` = min(actual stop, 0.35). `WheelAbort` always stops it. `CLICK_STOP_S`, `N_CLICKS_PLAYED`, `N_CLICKS_CUE_L/R` (0.35s window). VALs `FADE_STEP`, `P_CORR`, `CLICK_TAIL_MODE`, `ASYM_STEP`. | `stage3_progress`: +1 step per qualifying session; 2 consecutive sessions with click z < 1 step back one, **except at step 2, which never steps back** (since 2026-12-16: a printed warning and `STAGE3_LOW_Z_WARNING` instead); advance to Stage 4 after **2 consecutive** qualifying sessions at step 2 (since 2026-12-16; 1 from 2026-12-04) (`STAGE3_QUALIFYING`, `FADE_STEP_NEXT`, `STAGE3_ADVANCE_READY`). **Reserve, asymmetric threshold**: never met the criterion by the end of session 4 at step 0 → the correct turn needs 40% of the threshold and the wrong turn 130%, fading to symmetric over 4 qualifying sessions (0.40/0.55/0.70/0.85, 1.30/1.225/1.15/1.075) before step 1; once only. **Turned off since 2026-12-14** (`stage3_scaffold.RESERVE_ASYM_ENABLED = False`, per instruction): UM002's first session with it (`20261214-140928`) had the correct turn at 14° while the dot gain stays sized to the nominal 35°, so the dot stopped ~40% of the way to the screen edge. A saved `asym_step` is ignored and cleared at session end. Still never met by session 8: `STAGE3_FLAG_CHECK_SPEAKERS` (check speaker lateralisation and level at head position). |
 
+## Stage 4: two-sided clicks (since 2026-12-22, per instruction)
+
+"Clicks from both sides ... relatively simple high gamma values ... after hold to initiate has been
+reached with good fidelity." `STAGE4_RULES='2026-12-22'`. Since 2026-12-23 (`STAGE4_RULES='2026-12-23'`,
+the user's `stage4_gamma_mix_for_claude_code.md`) the mix is graded and the gate uses gamma 1 (below).
+The gamma mix planned for Stage 5 now starts here, in Stage 4.
+
+| Within-session | Across-session |
+|---|---|
+| Off: every trial gamma 1, built exactly as before. On: **main trials draw gamma 1 / 0.8 / 0.65 from the session's mix step** (`staircase.STAGE4_GAMMA_MIX_STEPS`, `draw_stage4_gamma()`: 0.60/0.25/0.15, then 0.50/0.30/0.20, then one third each); warm-up trials stay gamma 1. Gamma = (rR − rL)/(rR + rL) at 20 Hz total (gamma 0.8: 18 vs 2 Hz, level `G80`, added to `click_train_v2` outside `DIFFICULTY_ORDER`; gamma 0.65: `G65`). **Honest trains**: a two-sided train is redrawn until its correct side has at least 2 more clicks inside the 0.5s cue (`STAGE4_HONEST_MARGIN`; ~1% of draws at 0.8, ~5% at 0.65), `N_REDRAWS`. The next main trial's gamma is drawn before its clicks are built in the ITI (trap D1); a prepared train with the wrong gamma (the warm-up's end) is rebuilt in `WaitQuiescence` (`AUDIO_GAMMA_MISMATCH`). VALs `GAMMA` per trial (signed, + = right, since 2026-12-23); `TWO_SIDED_ON`, `STAGE4_GAMMA_LEVELS`, `STAGE4_GAMMA_MIX`, `GAMMA_MIX_STEP` per session; at the end, per level g = 100/80/65: `MAIN_TRIALS_GAMMA_g`, `ACCURACY_GAMMA_g`, `PREMATURE_RATE_GAMMA_g`, `MEDIAN_RT_GAMMA_g`, plus `ACC_GAMMA1`. **The gate's accuracy (> 70%) and the sub-chance stop use gamma-1 main trials only** (since 2026-12-23, B1/B3; all main trials 12-22). The Hu debiaser records every error (no level is below 0.65). In soak runs (`SOAK_ASSERTS=1`) the task asserts the played train's rates are the logged gamma's. The training log's "Gamma levels tested" column lists the |gamma| each session played (1 for every session before two-sided clicks). | Saved per animal as `two_sided_clicks_on`. Switched on for the NEXT session after a session with >= 100 attempts drawn at the 0.55s hold and >= 80% of them held without a break (`staircase.next_two_sided()`; `HOLD_TRIALS_AT_FINAL`, `HOLD_CLEAN_FRACTION_AT_FINAL`, `TWO_SIDED_NEXT`, `TWO_SIDED_REASON`). Never switched off. **Mix step** (since 2026-12-23, per instruction: easier gammas weighted higher, uniform as the criterion is met): saved per animal as `gamma_mix_step` (0 when two-sided clicks start); +1 for the next session after a session with >= 100 responded main trials and >= 20 responded gamma-0.65 main trials, >= 70% of them correct (`staircase.next_gamma_mix_step()`; `GAMMA_MIX_STEP_NEXT`, `GAMMA_MIX_STEP_REASON`). Never back. **Stage 4 is done only after a qualifying session with two-sided clicks at the uniform step.** |
+
+## Stage 4: in-trial abort limit (since 2026-12-22, per instruction)
+
+| Within-session | Across-session |
+|---|---|
+| Fixed for the session: `in_trial_threshold_deg`, **at least 12.5° in Stage 4** (since 2026-12-22, per instruction; `VAR_CUE_ABORT_THRESHOLD_MIN_DEG`, a saved 10° placeholder is raised at start and logged as `CUE_ABORT_THRESHOLD_RAISED_FROM_DEG`), the cue/jitter abort thresholds and `DotOn`'s abort events. The PC stillness check (2° within 100ms before the dot, `pre_dot`) is unchanged, so a turn just before the dot still aborts. Each early turn that crossed an abort threshold gets `ABORT_DIRECTION_CORRECT` (toward the correct side: the negative crossing for R clicks, positive for L). | Raised +2.5° for the next session when the early turns were controlled: >= 20 of known direction, >= 80% toward the correct side (`staircase.next_cue_abort_threshold()`), up to min(20°, response threshold − 5°). Never lowered automatically. VALs `ABORTS_DIR_KNOWN`, `ABORTS_CORRECT_DIR`, `CUE_ABORT_THRESHOLD_NEXT_DEG`, `CUE_ABORT_THRESHOLD_REASON`. |
+
+## Stage 4: deliberate early turns count for the response threshold (since 2026-12-22, per instruction)
+
+"The response threshold should rise even in cases where aborts happen deliberately." For the response-threshold staircase (+10% of final per 20 responses in a row, never down), a premature trial whose turn crossed an abort threshold **toward the correct side counts as a response** (the trial still aborts: 7s, fresh draw next). One toward the wrong side breaks the run. A movement of unknown direction (the PC stillness check just before the dot, 2° in 100ms) neither counts nor breaks it. Timeouts and `DotTimeout` still break it. VAL `STAIRCASE_COUNT` = response / break / skip per trial. Why: UM001's first Stage 4 session (`20261222-142931`) was 70% premature, 132 of 166 cue/jitter aborts toward the correct side; its longest run of real responses was 7, so the threshold never left 28°.
+
 ## Click-weight criterion (Stages 3 and 4)
 
 `choice_regression.py`: logit P(R) = b0 + b_click·S + b_prev·C₋₁ + b_win·C₋₁·Rw₋₁, fitted at
 session end on main responded trials (history from every responded trial), ridge-penalised so a
 never-wrong animal gets a finite weight. Met if b_click > 0, z ≥ 3 and b_click > max(|b_prev|,
 |b_win|). VALs `CLICK_WEIGHT`, `CLICK_WEIGHT_Z`, `PREV_CHOICE_WEIGHT`, `WIN_STAY_WEIGHT`,
-`CLICK_WEIGHT_N`, `CLICK_CRITERION_MET`. Stage 4 advances on > 70% correct, premature rate on main trials
+`CLICK_WEIGHT_N`, `CLICK_CRITERION_MET`. S = the click side (±1) in Stage 3; in Stage 4 since
+2026-12-23 (B4) the cue's right-minus-left click count scaled to unit SD over the fitted trials
+(`fit_choice_regression(..., stim_key='click_diff')`), so harder gammas count as weaker evidence.
+Stage 4 advances on > 70% correct at gamma 1, premature rate on main trials
 < 20% (`PREMATURE_RATE_MAIN`, since 2026-12-18; all-attempts `PREMATURE_RATE` is logged separately)
 **and** the criterion, plus both staircases at their finals, in one session.
 
@@ -270,12 +296,12 @@ and abort ITI. No built stage flashes any more. The bullets below describe Stage
   offset.
 - **Mid-cue wheel-movement abort** (Stages 3/4 only): `WheelAbort` → `AbortPunish` (0.5s
   flash) → `AbortITI` = `VAR_INCORRECT_ITI_S` (4.0s, since 2026-11-11, spec A4; was 1–2s, which
-  made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. The same side is
-  re-offered with fresh clicks (`TRIAL_TYPE='repeat'`).
+  made aborting the cheaper exit from a hard trial). `ABORT_ITI_S` per abort. Since 2026-12-22 the next trial is an ordinary draw (until then the
+  same side was re-offered with fresh clicks, `TRIAL_TYPE='repeat'`).
 - **Premature trials in the choice machine** (Stage 3 since 2026-12-16, Stage 4 since 2026-12-18): `MovedBeforeDot`
   (0s; the wheel wasn't still at dot onset, or crossed a 10° or response threshold in `DotOn`) →
-  `PrematurePunish` → `PrematureITI`. Same cost as a wheel abort: the same side re-offered
-  (`TRIAL_TYPE='repeat'`), counted toward aborts in a row, not in the debiaser, the regression or
+  `PrematurePunish` → `PrematureITI`. Same cost as a wheel abort (a fresh side next since
+  2026-12-22; the same side again, `TRIAL_TYPE='repeat'`, until then), counted toward aborts in a row, not in the debiaser, the regression or
   accuracy. `PREMATURE_TYPE` = `cue` / `jitter` (wheel aborts, also `ABORT_EPOCH`) / `pre_dot`.
 - **Abort flash: off by default, switched on per animal** (Stages 3 and 4, since 2026-12-21, Dr.
   Mugan's decision; replaces "every Stage 3 abort flashes", 2026-12-16 to 12-21). Saved per animal as
@@ -312,7 +338,7 @@ values, and the stage scripts take their normal code path for it.
 | Change | Within-session | Across-session |
 |---|---|---|
 | Right-side clicks at **8 kHz** (was 10 kHz; one octave from the 4 kHz left clicks), Stages 3 and 4 | Fixed. `RIGHT_FREQ_HZ`, `CLICK_FREQ_OVERRIDE='R=8000'`. Needs an R / 8 kHz fit in `Calibration/calibrate_sound.py` on the rig; without one the stage refuses to start for UM002. | — |
-| **No white-screen flash on aborts** (turns before the dot), since 2026-12-17; forced off in Stages 3 and 4 since 2026-12-21, so the per-animal switch-on rule never turns it on | The abort itself is unchanged: the trial ends, 7s, the same side again, SoftCode 4 still marks the outcome. `ABORT_FLASH_S=0`, `ABORT_FLASH_OVERRIDE='off'`. | Remove the override by hand to let the rule apply. |
+| **No white-screen flash on aborts** (turns before the dot), since 2026-12-17; forced off in Stages 3 and 4 since 2026-12-21, so the per-animal switch-on rule never turns it on | The abort itself is unchanged: the trial ends, 7s (then an ordinary draw since 2026-12-22), SoftCode 4 still marks the outcome. `ABORT_FLASH_S=0`, `ABORT_FLASH_OVERRIDE='off'`. | Remove the override by hand to let the rule apply. |
 | A smaller threshold for **every right turn** (raw negative rotary: the turn that moves the dot right, correct on R-click trials), Stage 3 only | Fixed per session: `RIGHT_TURN_THRESHOLD_DEG` (rotary slot 2 = −that; `LEFT_THRESHOLD_DEG` raw-sign VAL follows). The dot gets a separate gain per direction, so it reaches the screen edge at −`RIGHT_TURN_THRESHOLD_DEG` and at +35° alike (the full span both ways). | Starts at **15°**; **+5°** after a session with ≥ 100 responded trials and ≥ 40% of them right turns, correct or not (`RIGHT_TURN_FRACTION`, `RIGHT_TURN_GOOD_SESSION`, `RIGHT_TURN_THRESHOLD_NEXT_DEG`), capped at the normal threshold (35°), where the override stops applying. Persisted as `right_turn_threshold_deg`. |
 
 UM002's saved `hu_debias_history` was cleared once on 2026-12-17 (per instruction: it held
@@ -323,13 +349,16 @@ hand-helped trials); its first session after that starts the debiaser from an em
 - **Trial-start hold:** the wheel must be still before the sound starts; breaking it only restarts
   the timer, no penalty. Each trial's hold is drawn between 0.727x and 1.273x a scale value, so a
   0.55s scale gives 0.40–0.70s (IBL).
-- **Cue hold:** the wheel must stay within 10° from sound onset until the dot. Breaking it is
-  premature: the trial ends, 7s, the same side again.
+- **Cue hold:** the wheel must stay within the in-trial abort limit from sound onset until the dot:
+  at least 12.5° in Stages 3 and 4 (Stage 4 since 2026-12-22, Stage 3 since 2026-12-23, per
+  instruction; 10° before; Stage 4: the limit
+  rises when the early turns are controlled, see "Stage 4: in-trial abort limit" below). Breaking it
+  is premature: the trial ends, 7s, then an ordinary draw (no same-side repeat since 2026-12-22).
 
 | Stage | Trial-start hold (drawn) | Sound | Clicks | Silent delay | Dot jitter | Dot after sound onset |
 |---|---|---|---|---|---|---|
 | 3 | scale 0.25s (0.18–0.32s) | 0.35s | one-sided (gamma 1); click tail per fade step | none | 0.05–0.25s | 0.40–0.60s |
-| 4 | scale 0.25 → 0.55s, +0.05s per 10 clean holds (to 0.40–0.70s) | **0.5s** | one-sided, cue only | none | 0.05–0.25s | 0.55–0.75s |
+| 4 | scale 0.25 → 0.55s, +0.05s per 10 clean holds (to 0.40–0.70s) | **0.5s** | one-sided, cue only; gamma 1 / 0.8 / 0.65 once the hold is reliable | none | 0.05–0.25s | 0.55–0.75s |
 | 5 | 0.40–0.70s | 0.5s rising to the final cue | gamma mix tied to cue length | none | 0.05–0.25s | up to final cue + 0.05–0.25s |
 | 6 | 0.40–0.70s | final cue (1.5s) | Stage 5's final mix | 0 rising to 0.5s | 0.05–0.25s | 2.05–2.25s at the end |
 | 7-8 | 0.40–0.70s | final cue (1.5s) | harder gamma levels | 0.5s | 0.05–0.25s | as Stage 6 |
@@ -339,8 +368,8 @@ Rules for every stage from 3 on:
 - **No delay anywhere before Stage 6** (Dr. Mugan's decision): no wait between cue and dot other
   than the 0.05–0.25s jitter. (Checked 2026-12-21: Stages 1 and 2 have no `DelayPeriod` or delay
   constant; Stage 3 has none since 12-16, Stage 4 none since 12-18.)
-- Every premature trial costs 7s, is followed by the same side with fresh clicks, and is not used
-  for accuracy, the regression or the debiaser.
+- Every premature trial costs 7s and is not used for accuracy, the regression or the debiaser.
+  The next trial is an ordinary draw (since 2026-12-22; it re-offered the same side until then).
 - **Final cue `FINAL_CUE_S = 1.5s`** (Dr. Mugan's decision, 2026-12-18: the practical minimum for
   fitting an accumulation model, to be revisited once mice reach it). One constant in
   `staircase.py`.
@@ -369,7 +398,10 @@ Rules for every stage from 3 on:
   the mix.
 - **Honest trains:** redraw a train until the clicks played in the cue favour the correct side by
   at least 2 (under 2% of trials at these gammas). Log `N_REDRAWS`.
-- **After an abort** the re-offered trial keeps the same gamma, with fresh clicks.
+- **After an abort** the next trial is an ordinary draw (no re-offer since 2026-12-22).
+- Stage 4 already plays two-sided clicks at 0.5s (gamma 1 / 0.8 / 0.65, graded from easy-weighted
+  to one third each, honest trains, the gamma fixed before the clicks are built), so Stage 5 starts
+  from the uniform mix.
 - **Per trial:** `GAMMA`, `STIM_DURATION_S`, `N_CLICKS_CUE_L/R`, `N_REDRAWS`.
 - **Prerequisite (trap D1 in `stage4_and_later_bugs.md`):** the next trial's clicks are built
   during the previous ITI from the side alone (`next_trial_audio`). Each trial's cue length and

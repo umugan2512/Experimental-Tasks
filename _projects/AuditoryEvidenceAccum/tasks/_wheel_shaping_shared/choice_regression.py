@@ -8,6 +8,9 @@ without listening. So both stages gate on a logistic regression of the choice:
 
     logit P(choose R)_t = b0 + b_click * S_t + b_prev * C_{t-1} + b_win * C_{t-1} * Rw_{t-1}
     S_t     = +1 if the clicks were on the right, -1 if left           (current trial)
+              Stage 4 since 2026-12-23 (stim_key='click_diff'): the cue's right-minus-left click
+              count, scaled to unit SD over the fitted trials -- side +-1 ignores difficulty once
+              gammas below 1 are mixed in. Stage 3 passes no stim_key: +-1, unchanged.
     C_{t-1} = +1 / -1 for the previous responded trial's choice R / L   (0 before the first one)
     Rw      = 1 if that previous trial was rewarded, else 0
 
@@ -30,21 +33,30 @@ CHOICE_REGRESSION_MIN_TRIALS = 20     # fewer fitted trials -> no estimate (None
 CLICK_WEIGHT_Z_CRITERION = 3.0
 
 
-def build_design(trials):
+def build_design(trials, stim_key=None):
     """ trials: the session's trials in order, each a dict with
         'choice'   'L'/'R' if the animal responded, else None (abort, no response)
         'stim'     'L'/'R', the side the clicks were on
         'rewarded' bool
         'fit'      bool, whether this trial is a current trial of the fit (main, non-correction,
                    non-warm-up, responded)
+        stim_key  optional: S is t[stim_key] / its SD over the fitted trials instead of +-1
     Returns (X, y) with X columns [1, S, C_prev, C_prev * Rw_prev]. """
+    scale = 1.0
+    if stim_key is not None:
+        vals = [float(t[stim_key]) for t in trials if t['choice'] in ('L', 'R') and t.get('fit')]
+        sd = float(np.std(vals)) if vals else 0.0
+        scale = sd if sd > 0 else 1.0
     rows, ys = [], []
     prev_c, prev_rw = 0.0, 0.0
     for t in trials:
         if t['choice'] not in ('L', 'R'):
             continue
         if t.get('fit'):
-            s = 1.0 if t['stim'] == 'R' else -1.0
+            if stim_key is None:
+                s = 1.0 if t['stim'] == 'R' else -1.0
+            else:
+                s = float(t[stim_key]) / scale
             rows.append([1.0, s, prev_c, prev_c * prev_rw])
             ys.append(1.0 if t['choice'] == 'R' else 0.0)
         prev_c = 1.0 if t['choice'] == 'R' else -1.0
@@ -52,10 +64,11 @@ def build_design(trials):
     return np.array(rows, dtype=float).reshape(-1, 4), np.array(ys, dtype=float)
 
 
-def fit_choice_regression(trials, ridge=CHOICE_REGRESSION_RIDGE, min_trials=CHOICE_REGRESSION_MIN_TRIALS):
+def fit_choice_regression(trials, ridge=CHOICE_REGRESSION_RIDGE, min_trials=CHOICE_REGRESSION_MIN_TRIALS,
+                          stim_key=None):
     """ Returns a dict (b0, b_click, b_prev, b_win, z_click, n, criterion_met), or None if fewer
-    than min_trials current trials. """
-    X, y = build_design(trials)
+    than min_trials current trials. stim_key: see build_design(). """
+    X, y = build_design(trials, stim_key=stim_key)
     n = len(y)
     if n < min_trials:
         return None
