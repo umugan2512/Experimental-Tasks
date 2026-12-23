@@ -721,10 +721,12 @@ Durable facts/gotchas from building this:
 `training_protocol.md` (in `_projects/docs_local/design_docs/`, alongside
 `mouse_auditory_accumulation_paradigm.md` — gitignored, local-machine-only, see "Local project
 data" above) is the full staged training curriculum (Part 4: Stage 1 through Stage 8) for the
-wheel-turn/dot variant of the evidence-accumulation task. **Five stages are built**, each its own
+wheel-turn/dot variant of the evidence-accumulation task. **Four stages are built**, each its own
 task folder under `_projects/AuditoryEvidenceAccum/tasks/` — the **real** project, not `Tests/`:
 `stage1_wheel_shaping`, `stage2_threshold_staircase`, `stage3_tone_side_association`,
-`stage4_clicks_direction`, `stage5_resume_staircases`. `Tests/` stays what it always was
+`stage4_clicks_direction`. **`stage5_resume_staircases` was folded into Stage 4 and deleted on
+2026-12-04** (per instruction; no Stage 5 session was ever recorded); older text below that says
+"Stages 3-5" or "Stage 5" describes what is now Stage 4. `Tests/` stays what it always was
 (bench-test/dry-run scripts, `full_protocol_lookback_test.py` etc.) and is untouched by this work;
 `AuditoryEvidenceAccum` is where actual animal training happens. **Stage 3 (tone/side association)
 was inserted after the other four already existed, shifting the two downstream stages up by one** —
@@ -733,13 +735,142 @@ and means today's `stage4_`/`stage5_` files. Stage 1 and 2 still have no auditor
 correct-side concept, or error condition (those start at Stage 3), but the dot **is** coupled to the
 wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curriculum).
 
+- **2026-12-04 speed-ups (per instruction)** -- details in `parameter_progression.md`:
+  - Stage 2's ITI grows +0.3s per qualifying session (was +0.1s), ceiling 1.5s.
+  - Stage 3's fade is 0.8 → 0.4 → 0.2 (`stage3_scaffold.FADE_P_CORR`), the click tail stopping at
+    dot onset at 0.2, and 1 qualifying session at 0.2 marks it advance-ready. A saved `fade_step`
+    keeps its number (UM001's 1 went from 0.6 to 0.4); a step past 2 is clamped.
+  - Stage 4 = old Stage 4 + Stage 5: error and abort ITI 7.0s and no flash (as Stage 3); the
+    response-threshold staircase (+10%/20 responses, -10%/5 misses, target 90%) and the hold
+    (+25ms per 10 clean holds, never down, cap 0.55s) both run every session; done after ONE
+    session meeting `staircase.stage4_gates_met()` (now incl. both staircase targets), VALs
+    `STAGE4_GATES_MET`/`STAGE4_ADVANCE_READY`. Stage 3's hold still stops at 0.25s.
+- **Stage 3's reserve asymmetric threshold is turned off (2026-12-14, per instruction;
+  `stage3_scaffold.RESERVE_ASYM_ENABLED = False`).** Its first real run (UM002, `20261214-140928`)
+  set the correct turn to 14° (40% of 35°) while the dot gain is sized to the nominal threshold, so
+  at the crossing the dot was only ~40% of the way to the screen edge. The task ignores a saved
+  `asym_step` and `end_session()` clears it. Don't re-enable it without sizing the dot gain to
+  the threshold actually in use. (The user ruled out a per-direction gain for that scaffold on
+  2026-12-14, then asked for one for UM002's right-turn threshold on 2026-12-16 -- see next bullet.)
+- **Per-animal overrides live in `_wheel_shaping_shared/subject_overrides.py` (since 2026-12-16;
+  only UM002).** Every other animal must get exactly the normal behaviour, per explicit
+  instruction ("make sure that this only affects UM002"): the stage scripts branch on the override
+  (`RIGHT_TURN_DEG is not None`, `CLICK_FREQ_OVERRIDE is not None`) and otherwise run the
+  unchanged path, registering no new VALs or state keys. UM002: right-side clicks at 8 kHz
+  (Stages 3 and 4; the stage refuses to start until `calibrate_sound.py` has an R / 8 kHz fit on
+  that rig, since `get_calibrated_amplitude()` would silently play full amplitude), and in Stage 3
+  every right turn (raw negative) crosses at 15°, +5° per session with >= 40% right turns over
+  >= 100 responded, up to 35°. `DotDisplay.set_deg_to_px_gains(neg, pos)` keeps the dot reaching
+  the screen edge at each direction's own threshold; `run_trial_render_loop` takes a
+  `(neg, pos)` threshold. Section 40 of the suite checks that only UM002 is affected.
+  Since 2026-12-17 UM002's Stage 3 aborts also have no white-screen flash
+  (`subject_overrides.abort_flash()`; the abort, its 7s and SoftCode 4 are unchanged), and its
+  `hu_debias_history` was cleared once by hand (hand-helped trials; backup in that day's session
+  scratchpad only).
+- **Read Stage 3/4 per-trial values through `session_csv_parser.attempt_vals()`, never a parsed
+  trial's own `vals` (2026-12-17).** An attempt's `TRIAL_SIDE`, `TRIAL_TYPE`, `CLICK_TIMES_L/R`,
+  `P_RIGHT_TARGET`, `E_RIGHT/E_LEFT`, `QUIESCENCE_SCALE_S`... (`ATTEMPT_KEYS`) are registered
+  before its first machine's `TRIAL` row, so the parser files them under the PREVIOUS machine.
+  The dashboard paired trial N's outcome with trial N+1's side and clicks ("the click display
+  doesn't show the side I heard"), and the training log's Stage 3 `Accuracy (gamma=1.0)` used the
+  next trial's `TRIAL_TYPE` (a trial followed by a correction trial, i.e. an error, was dropped:
+  inflated, e.g. 11-23 logged 86% vs the task's own 50%). The task itself always used the right
+  side. The parser now also keeps each machine's post-`*LICK_TIMES_OUT` VALs as `next_vals`
+  (mixed with that trial's own late post-outcome VALs, hence the `ATTEMPT_KEYS` filter);
+  `attempt_vals()` hands each attempt its own, shared by its cue and choice machines, so count
+  per-attempt tallies at the attempt's first machine (`is_attempt_start()`). Suite section 41
+  checks every recorded Stage 3/4 session's side against the crossing that ended each trial
+  (3783/3783). Stage 1/2 readers are unchanged. The movement raster (Stages 3/4) now plots the
+  actual crossing's rotary sign, and click-raster labels read `R→− #12 ✓`, coloured by click side.
+- **Stage 3 rules of 2026-12-16 (the user's `stage3_dot_jitter_for_claude_code.md`; session VAL
+  `STAGE3_RULES`, change it with any Stage 3 rule change since `GIT_COMMIT` is `unknown` on the
+  rig)** -- details in `parameter_progression.md` §4, §5, "Stage 3", stops, punishment:
+  - No `DelayPeriod`; the dot jitter U(0.05, 0.25)s minus a 0.043s paint lag is the only cue→dot
+    wait. At the last fade step the train is the 0.35s cue only (`'cue_end'`).
+  - Turns that start before the dot can't be rewarded: the PC's stillness check
+    (`run_trial_render_loop(still_check_deg=...)`, `PC_NotStill` = SoftCode3,
+    `TrialRunner.recent_travel_deg()`, which needs `note_zero()` because a USB zero leaves no trace
+    in the rotary stream) and 10° abort events in `DotOn`. A turn after the dot is the choice and
+    is never punished (the dot is the go cue; a 150ms early-turn guard was removed the same day,
+    per instruction). Every turn before the dot costs 7s, re-offers the side, and flashes the
+    stimulus screen white for 0.1s (0.5s until 2026-12-17) inside those 7s (no LED; SoftCode 4). Errors stay dark.
+  - Gate: premature rate < 30%, 2 consecutive qualifying sessions at the last step, which never
+    steps back.
+  - `STAGE3_RULES='2026-12-17'`: a response timeout counts in the Hu debiaser as an error on its
+    side (`stage3_scaffold.debiaser_entry()`), never in accuracy/regression, no correction trial.
+  - `STAGE3_RULES='2026-12-18'` (Stages 3 and 4): a timeout costs the error ITI (`NoResponse` →
+    `IncorrectITI`, 7.0s; was the 1.5s `ITI`), and the disengagement stops are 5 min: no choice
+    (`no_choice_5min`, replaces 10 timeouts in a row) and no trial started (`no_initiation_5min`,
+    was 3 min). Training log `Trials`/`Abort Rate` count attempts (cue machines), not Bpod
+    machines.
+  - Wheel turns are always shown as ±180° (per instruction): the stillness check only folds each
+    sample step into ±180° and reports a movement size; nothing is unwrapped for display.
+  - Not on hardware yet: photodiode jitter, clicks ending at 0.35s, the stillness check with a
+    hand-turned wheel, the 7s `PrematureITI`.
+- **Stage numbering and Stage 4 retime (Dr. Mugan's `stage_renumbering_and_timing_for_claude_code.md`,
+  2026-12-18; built 2026-12-21 on branch `stage4-retime-2026-12-21`)** -- details in
+  `parameter_progression.md` (numbering table, "Timing in every stage", "Stages 5-8"):
+  - New numbers: the former Stage 5 is merged into Stage 4, so cue extension (+ easy two-sided
+    clicks) is Stage 5, the delay Stage 6, harder gammas Stage 7, the full set Stage 8. Only text
+    changed; module, VAL, state-key and session names are unchanged. `FINAL_CUE_S = 1.5`,
+    `FINAL_DELAY_S = 0.5` (`staircase.py`, unused until Stage 5/6 are built). No delay before Stage 6.
+  - `STAGE4_RULES='2026-12-18'`: no `DelayPeriod`; 0.5s cue (Stage 4's own `VAR_STIM_DURATION_S`;
+    `CUE_DURATION_S` stays 0.35 for Stage 3); dot jitter U(0.05, 0.25)s as Stage 3; premature turns
+    ported from Stage 3 (stillness check, `DotOn` aborts, `PrematurePunish`/`PrematureITI`, 7s, same
+    side again); the gate uses `PREMATURE_RATE_MAIN` < 0.20 (main trials only); the threshold only
+    rises (`ThresholdStaircase(step_down=False, ceiling=0.90)`); the hold steps +0.05s per 10 clean
+    holds to 0.55s (`QuiescenceStaircase(step_up_s=)`); timeouts in the Hu debiaser. Stage 4 refuses
+    to start (before Bpod) on a threshold < 0.50 of final / 20deg or an active right-turn override.
+  - Abort flash (Stages 3 and 4, `STAGE3_RULES='2026-12-21'`): off by default, saved per animal as
+    `abort_flash_on`, switched on after a session with the click criterion met and
+    `PREMATURE_RATE` >= 0.30, never off automatically; a `subject_overrides` `'abort_flash'` entry
+    beats it (UM002 forced off). UM001 starts on via `ABORT_FLASH_INITIAL` (code, not `subjects/`).
+  - The dot is 1.25x in Stages 1-4 (480 -> 600px, `staircase.DOT_DIAMETER_SCALE`, VAL
+    `DOT_DIAMETER_PX`): 1.5x would put 53px off screen at the edge position.
+  - `derive_intrial_threshold.py` measures only sound onset -> dot (80/95/99th percentiles), never
+    writes state.
+- **Stage 4 rules of 2026-12-22 (per instruction; `STAGE4_RULES='2026-12-22'`, `STAGE3_RULES='2026-12-22'`)**
+  -- details in `parameter_progression.md` ("Stage 4: two-sided clicks", "Stage 4: in-trial abort limit"):
+  - Two-sided clicks: off until a session with >= 100 attempts at the 0.55s hold, >= 80% held
+    cleanly (`staircase.next_two_sided()`, state key `two_sided_clicks_on`, never off); then main
+    trials are gamma 1 / 0.8 / 0.65, one third each, warm-up gamma 1, honest trains (correct side
+    >= 2 clicks ahead in the cue). `click_train_v2` gained `G80` (not in `DIFFICULTY_ORDER`) and
+    `LEVEL_BY_GAMMA`. The next main trial's gamma is drawn before the ITI build (trap D1). Stage 4
+    is done only after a qualifying session with two-sided clicks.
+  - Stage 4's in-trial abort limit is at least 12.5deg (`VAR_CUE_ABORT_THRESHOLD_MIN_DEG`; saved 10deg
+    placeholders are raised at start). An early turn toward the correct side counts as a response
+    for the response-threshold staircase (`STAIRCASE_COUNT`); wrong side breaks the run; unknown
+    direction (pre-dot stillness check) is skipped.
+  - In-trial abort limit: +2.5deg next session after >= 20 early turns of known direction, >= 80%
+    toward the correct side (`staircase.next_cue_abort_threshold()`), up to min(20deg, response -
+    5deg); writes `in_trial_threshold_deg`. The 2deg pre-dot stillness check is unchanged.
+  - Stage 3's qualifying premature rate counts main trials only (`PREMATURE_RATE_MAIN`, as Stage 4);
+    `PREMATURE_RATE` (all attempts) is still logged and still drives the abort-flash rule.
+  - No same-side repeat after an abort in Stages 3 and 4: the next trial is an ordinary draw.
+    Stage 3's correction trials after errors are unchanged. Old sessions' `TRIAL_TYPE='repeat'`
+    still parse.
+  - The click raster shades each stage's own cue (`staircase.STAGE4_CUE_S` = 0.5s for Stage 4); it
+    showed 0.35s for Stage 4.
+- **Stage 4 gamma mix made safe (the user's `stage4_gamma_mix_for_claude_code.md`, 2026-12-23;
+  `STAGE4_RULES='2026-12-23'`, `STAGE3_RULES='2026-12-23'`)** -- details in `parameter_progression.md`:
+  - Graded mix (per instruction): `staircase.STAGE4_GAMMA_MIX_STEPS` 0.60/0.25/0.15 -> 0.50/0.30/0.20
+    -> 1/3 each (gamma 1/0.8/0.65), +1 step per session with >= 70% of >= 20 gamma-0.65 main trials
+    (and >= 100 main trials); state key `gamma_mix_step`; done needs the uniform step.
+  - `GAMMA` is signed (+ = right); `STAGE4_GAMMA_LEVELS`/`STAGE4_GAMMA_MIX` per session; per-gamma
+    `MAIN_TRIALS_/ACCURACY_/PREMATURE_RATE_/MEDIAN_RT_GAMMA_g` and `ACC_GAMMA1` at the end.
+  - The > 70% gate and the sub-chance stop use gamma-1 main trials; the click-weight fit uses the
+    cue's click difference (`choice_regression` `stim_key`, optional, so Stage 3 is unchanged).
+  - Training log: "Gamma levels tested" (|gamma| with attempts); `Accuracy (gamma=1.0)` skips gamma < 1.
+  - Stage 3's in-trial abort limit is also >= 12.5deg (per instruction).
+  - Soak: `SOAK_IDEAL=1` (ideal listener), the seed seeds numpy too, `SOAK_ASSERTS=1` makes Stage 4
+    assert played = logged gamma. Same-seed soaks still diverge (the fake mouse runs on wall time).
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,
     but Stages 2-4 stop at 0.25s (`STAGE234_QUIESCENCE_CEILING_S`). Verified against iblrig's
     `base_choice_world.py`: IBL's hold is Exp(0.35) truncated to 0.4-0.7s, so the scale is
     0.636·q, not q as the spec first said.
-  - Stages 3-5: fixed ITIs (1.5s / 4.0s), abort ITI = error ITI (4.0s), fixed 0.35s cue (no cue
+  - Stages 3-5: fixed ITIs (1.5s / 4.0s; Stage 3's error ITI is 7.0s since 2026-11-19), abort ITI = error ITI (4.0s), fixed 0.35s cue (no cue
     staircase), every cue with >= 1 click on its side, J2 0.3-0.6s in every stage, the error flash
     0.7-1.0s after the crossing with no lick exit, a performance-gated warm-up
     (`staircase.WarmupGate`), and the Hu et al. (2009) debiaser (`debiasing.HuDebiaser`) instead of
@@ -776,6 +907,21 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   - **The Stage 3-5 progress panel is a checklist** (2026-11-16): each check the task makes (its
     `WarmupGate`, `session_qualifies`/`stage4_gates_met`/`stage5_gates_met`, the engagement stops),
     its value, target and ok/no. The bars it replaced were each value divided by its target.
+  - **Click raster (2026-11-20):** next to the now half-width click-weight z panel, the last 15
+    trials' `CLICK_TIMES_L/R` from cue onset (cue shaded), newest on top, drawn only up to when
+    the clicks stopped (black tick): Stage 3's `CLICK_STOP_S`, else the abort or crossing time
+    minus `CUE_ONSET_TIME` (logged with the cue machine's trial, one parsed trial earlier than
+    the crossing). Each row is
+    labelled with the CORRECT turn's rotary sign (`CORRECT_TURN_SIGN`: R clicks -> −, L -> +,
+    as the stage scripts' rewarded event) and its outcome. The dashboard canvas now keeps the
+    figure's full height and scrolls (`_embed_plots_canvas`); squeezed to the window height, the
+    checklist rows ran into each other.
+  - **(Until 2026-12-18; now 5 min with no choice, `no_choice_5min`.)** Stages 3-5 stopped after
+  10 response timeouts with no choice between them (2026-11-18,
+    `VAR_CONSECUTIVE_NO_RESPONSE_LIMIT`, `SESSION_END_REASON=consecutive_no_responses`). Aborts
+    in between neither count nor reset: UM001's first Stage 3 session mixed timeouts with
+    aborts once it disengaged, so a strict "in a row" never fired. All stops are listed in
+    `parameter_progression.md` ("Session stops").
   - **A subject with no Stage 1/2 history has no `iti_s`** in its state; Stages 3-5 read it with
     `state.data.get('iti_s')` (a `test` subject crashed with `KeyError` on 2026-11-16).
     `StageState.get()` raises on a missing key, and so does the soak's fake state now.
@@ -792,7 +938,10 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
   parameter moves within and across sessions, per stage. Check it before changing any
   threshold/ITI/gain/duration progression, and update it alongside the code.
 - **The LED (`VAR_GO_CUE_LED_CHANNEL = 'PWM1'`) is NOT a go cue anywhere any more — it is a
-  punishment signal only.** Stages 3-5 fire it for `VAR_ERROR_FLASH_S` (0.5s since 2026-11-16, was 0.35s) together with a
+  punishment signal only, and no built stage uses it now**: Stage 3 since 2026-11-19, Stage 4
+  since 2026-12-04 (`VAR_PUNISH_FLASH = False`, per instruction; the error/abort ITI went to 7.0s
+  at the same time, and `AbortPunish`/`ErrorPunish` are 0s states that still send SoftCode 3 as
+  the outcome marker for the ITI audio upload). Before that, Stages 4-5 fired it for `VAR_ERROR_FLASH_S` (0.5s since 2026-11-16, was 0.35s) together with a
   full-white screen (`DotDisplay.flash_white()`, pumped concurrently so the screen flash lands in
   near-lockstep with the native LED output) from their own `AbortPunish`/`ErrorPunish` states —
   i.e. on aborts and incorrect choices only, never on a correct trial and never as a trial-start
@@ -1478,6 +1627,16 @@ non-obvious design choices:
   task (g)`/`Notes`/`Water given by hand after task` (hand-typed per row) are now fields directly
   in the xlsx itself, since that's the one file already committed and synced; the script never
   overwrites a cell that's already been hand-filled.
+- **Baseline weight is per row since 2026-12-03** (`Baseline (g)` column). A new row takes the
+  header's current `Baseline weight (g)` and keeps it from then on (carried forward like the manual
+  columns), and both `%` formulas divide by the row's own cell, not `$B$5`. So a new baseline
+  (e.g. after a change in water schedule) applies from the session it's saved with onward, and
+  never rewrites older rows. The dashboard asks before saving a changed baseline. The first
+  rebuild after this change froze every existing row at the then-current header value.
+- **Dashboard top line** (above the plots): elapsed, time left and water consumed/delivered,
+  ticking every second. Start and cap come from the session VALs `SESSION_START_TIME`
+  (host_clock) and `SESSION_CAP_S`, registered by all 5 stages. Older sessions fall back to
+  `SESSION-STARTED` and show no time left.
 - **`Weight after task (g)`/`Weight after task %`/`Water given by hand after task`** — three
   columns added alongside the original `Weight (g)`/`Weight %` pair, same placement logic
   (clustered together, right after `Weight %`, pushing `Trials`/etc. down). `Weight after task (g)`

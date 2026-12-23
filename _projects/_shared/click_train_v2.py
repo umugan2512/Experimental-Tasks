@@ -93,7 +93,12 @@ _GAMMA_BY_LEVEL = {
     'G22': 0.22,
     'G38': 0.38,
     'G65': 0.65,
+    'G80': 0.80,   # 2026-12-22: Stage 4's two-sided easy level. Not in DIFFICULTY_ORDER, so
+                   # draw_difficulty() and every existing caller are unchanged.
 }
+# gamma -> grid level, for callers that pick a gamma rather than a level
+LEVEL_BY_GAMMA = {g: lvl for lvl, g in _GAMMA_BY_LEVEL.items()}
+LEVEL_BY_GAMMA[1.0] = 'AOS'
 
 
 def _rates_for_gamma(gamma, total_rate):
@@ -243,7 +248,8 @@ def generate_trial_clicks(difficulty, side, rng=None, stim_duration_s=None):
 
 
 def build_waveform(trial_clicks, sampling_rate, amplitude_scale_left=1.0,
-                    amplitude_scale_right=1.0, stim_duration_s=None):
+                    amplitude_scale_right=1.0, stim_duration_s=None, left_freq_hz=None,
+                    right_freq_hz=None):
     """
     Assemble the actual stereo audio buffer for one trial from a generate_trial_clicks() result:
     bilateral onset pulse (both bands, both channels -- leaks no side) + onset gap (silence) +
@@ -263,6 +269,9 @@ def build_waveform(trial_clicks, sampling_rate, amplitude_scale_left=1.0,
     :param float stim_duration_s: must match whatever stim_duration_s was passed to
         generate_trial_clicks() for this same trial_clicks (defaults to VAR_STIM_DURATION_S,
         matching generate_trial_clicks()'s own default) -- determines the buffer's total length.
+    :param left_freq_hz/right_freq_hz: the click (and onset-pulse) frequencies; None (default) =
+        VAR_LEFT_FREQ_HZ/VAR_RIGHT_FREQ_HZ. A per-animal override (AuditoryEvidenceAccum's
+        subject_overrides.py) passes them; nothing else does.
     :return: (left, right) -- equal-length 1-D numpy arrays, each
         total_waveform_duration_s(stim_duration_s) long
     """
@@ -270,6 +279,8 @@ def build_waveform(trial_clicks, sampling_rate, amplitude_scale_left=1.0,
     # on a machine without the HiFi plugin package installed.
     from pybpod_hifi_module.utils.generate_sound import pure_tone
 
+    left_hz = VAR_LEFT_FREQ_HZ if left_freq_hz is None else left_freq_hz
+    right_hz = VAR_RIGHT_FREQ_HZ if right_freq_hz is None else right_freq_hz
     n_total = int(round(total_waveform_duration_s(stim_duration_s) * sampling_rate))
     left = np.zeros(n_total)
     right = np.zeros(n_total)
@@ -283,17 +294,17 @@ def build_waveform(trial_clicks, sampling_rate, amplitude_scale_left=1.0,
     # Each tone is individually peak-normalized to 1 by pure_tone(), so halve both before summing
     # -- otherwise the sum can peak past +/-1 (clipping/distortion) wherever the two sines
     # constructively align.
-    onset_low = pure_tone(VAR_ONSET_PULSE_DURATION_S, VAR_LEFT_FREQ_HZ, sampling_rate,
+    onset_low = pure_tone(VAR_ONSET_PULSE_DURATION_S, left_hz, sampling_rate,
                            ramp_ms=VAR_ONSET_RAMP_MS)
-    onset_high = pure_tone(VAR_ONSET_PULSE_DURATION_S, VAR_RIGHT_FREQ_HZ, sampling_rate,
+    onset_high = pure_tone(VAR_ONSET_PULSE_DURATION_S, right_hz, sampling_rate,
                             ramp_ms=VAR_ONSET_RAMP_MS)
     onset_pulse = 0.5 * (onset_low + onset_high)
     _place(left, 0.0, onset_pulse)
     _place(right, 0.0, onset_pulse)
 
-    click_tone_left = pure_tone(VAR_CLICK_DURATION_S, VAR_LEFT_FREQ_HZ, sampling_rate,
+    click_tone_left = pure_tone(VAR_CLICK_DURATION_S, left_hz, sampling_rate,
                                  ramp_ms=VAR_CLICK_RAMP_MS)
-    click_tone_right = pure_tone(VAR_CLICK_DURATION_S, VAR_RIGHT_FREQ_HZ, sampling_rate,
+    click_tone_right = pure_tone(VAR_CLICK_DURATION_S, right_hz, sampling_rate,
                                   ramp_ms=VAR_CLICK_RAMP_MS)
 
     for t in trial_clicks['left_times']:

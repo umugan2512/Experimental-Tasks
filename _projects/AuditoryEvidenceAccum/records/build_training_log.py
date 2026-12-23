@@ -79,7 +79,7 @@ import session_struct_export  # noqa: E402
 import staircase               # noqa: E402
 
 _SIMPLE_GATES_PROTOCOLS = ('stage2_threshold_staircase', 'stage3_tone_side_association',
-                            'stage4_clicks_direction', 'stage5_resume_staircases')
+                            'stage4_clicks_direction')
                            # which protocols have an auto-checkable advancement-gate function
                            # worth computing -- see _compute_simple_gates_met()'s own per-protocol
                            # dispatch (each of these uses a DIFFERENT staircase.py
@@ -111,12 +111,50 @@ SESSION_VAL_FIELDS = [
     ('win_stay_weight', 'WIN_STAY_WEIGHT', 'num', 'last'),
     ('click_criterion_met', 'CLICK_CRITERION_MET', 'str', 'last'),
     ('advance_ready', 'STAGE3_ADVANCE_READY', 'str', 'last'),
+    ('stage4_done', 'STAGE4_ADVANCE_READY', 'str', 'last'),
     ('warmup_exit_reason', 'WARMUP_EXIT_REASON', 'str', 'first'),
     ('p_right_target_end', 'P_RIGHT_TARGET', 'num', 'last'),
     ('iti_reset_from_s', 'ITI_RESET_FROM_S', 'num', 'first'),
     ('cue_reset_from_s', 'STIM_DURATION_RESET_FROM_S', 'num', 'first'),
     ('hifi_sampling_rate_hz', 'HIFI_SAMPLING_RATE', 'num', 'first'),
     ('error_flash_s', 'ERROR_FLASH_S', 'num', 'first'),
+    ('incorrect_iti_s', 'INCORRECT_ITI_S', 'num', 'first'),
+    ('stage3_rules', 'STAGE3_RULES', 'str', 'first'),            # 2026-12-16: which Stage 3 rules
+    ('low_z_warning', 'STAGE3_LOW_Z_WARNING', 'str', 'last'),    # low click z at the last step
+    # per-animal overrides (subject_overrides.py; only UM002) -- blank for every other animal
+    ('click_freq_override', 'CLICK_FREQ_OVERRIDE', 'str', 'first'),
+    ('right_turn_threshold_deg', 'RIGHT_TURN_THRESHOLD_DEG', 'num', 'first'),
+    ('right_turn_threshold_next_deg', 'RIGHT_TURN_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    # 2026-12-21: abort flash per animal (Stages 3/4); Stage 4's rules and its gate's premature rate
+    ('abort_flash_on', 'ABORT_FLASH_ON', 'str', 'first'),
+    ('abort_flash_next', 'ABORT_FLASH_NEXT', 'str', 'last'),
+    ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
+    ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
+    ('dot_diameter_px', 'DOT_DIAMETER_PX', 'num', 'first'),   # 600 since 2026-12-21 (480 before)
+    # 2026-12-22: Stage 4 two-sided clicks (gamma 1 / 0.8) and the hold-fidelity rule that turns them on
+    ('two_sided_on', 'TWO_SIDED_ON', 'str', 'first'),
+    ('two_sided_next', 'TWO_SIDED_NEXT', 'str', 'last'),
+    ('hold_clean_fraction', 'HOLD_CLEAN_FRACTION_AT_FINAL', 'num', 'last'),
+    ('accuracy_gamma_100', 'ACCURACY_GAMMA_100', 'num', 'last'),
+    ('accuracy_gamma_80', 'ACCURACY_GAMMA_80', 'num', 'last'),
+    ('accuracy_gamma_65', 'ACCURACY_GAMMA_65', 'num', 'last'),
+    # 2026-12-23: per-gamma summary (Stage 4) and the gate's gamma-1 accuracy
+    ('acc_gamma1', 'ACC_GAMMA1', 'num', 'last'),
+    ('gamma_mix_step', 'GAMMA_MIX_STEP', 'num', 'first'),
+    ('gamma_mix_step_next', 'GAMMA_MIX_STEP_NEXT', 'num', 'last'),
+    ('stage4_gamma_mix', 'STAGE4_GAMMA_MIX', 'str', 'first'),
+    ('main_trials_gamma_100', 'MAIN_TRIALS_GAMMA_100', 'num', 'last'),
+    ('main_trials_gamma_80', 'MAIN_TRIALS_GAMMA_80', 'num', 'last'),
+    ('main_trials_gamma_65', 'MAIN_TRIALS_GAMMA_65', 'num', 'last'),
+    ('premature_rate_gamma_100', 'PREMATURE_RATE_GAMMA_100', 'num', 'last'),
+    ('premature_rate_gamma_80', 'PREMATURE_RATE_GAMMA_80', 'num', 'last'),
+    ('premature_rate_gamma_65', 'PREMATURE_RATE_GAMMA_65', 'num', 'last'),
+    ('median_rt_gamma_100', 'MEDIAN_RT_GAMMA_100', 'num', 'last'),
+    ('median_rt_gamma_80', 'MEDIAN_RT_GAMMA_80', 'num', 'last'),
+    ('median_rt_gamma_65', 'MEDIAN_RT_GAMMA_65', 'num', 'last'),
+    # 2026-12-22: Stage 4's in-trial abort limit, raised when early turns are controlled
+    ('cue_abort_threshold_next_deg', 'CUE_ABORT_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    ('aborts_correct_dir', 'ABORTS_CORRECT_DIR', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -133,8 +171,6 @@ STATE_KEY_COLUMNS = {
     'click_attenuation_sessions_remaining': 'click_level_attenuated',
     'stage3_progress': 'fade_step_next',
     'stage4_sessions_history': 'simple_gates_met',
-    'stage5_sessions_history': 'simple_gates_met',
-    'stage5_last_staircase_advanced': 'staircase_advanced_this_session',
     'hu_debias_history': 'p_right_target_end',
     'consecutive_successes': None,
     'consecutive_failures': None,
@@ -143,6 +179,12 @@ STATE_KEY_COLUMNS = {
     'recent_directions': None,
     'sessions_trial_count_history': None,
     'bias_day_checked': None,
+    'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
+    'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
+    'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
+    'two_sided_clicks_on': 'two_sided_next',   # Stage 4, since 2026-12-22
+    'gamma_mix_step': 'gamma_mix_step_next',   # Stage 4, since 2026-12-23
+    'in_trial_threshold_deg': 'cue_abort_threshold_next_deg',   # Stage 4 writes it since 2026-12-22
 }
 
 
@@ -171,10 +213,10 @@ def _session_val_fields(trials, session_vals):
 def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_ratio_end,
                                accuracy_aos, abort_rate, response_threshold_end_deg,
                                threshold_final_deg, quiescence_end_s, click_criterion_met=False,
-                               stage3_qualifying=None):
+                               stage3_qualifying=None, stage4_gates_met=None):
     """ Dispatches to whichever staircase.py gate-check function matches this protocol -- each of
     _SIMPLE_GATES_PROTOCOLS uses a genuinely different function/signature (Stage 2's is
-    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4/5's
+    deliberately partial, deferring to a human for its real statistical criterion; Stage 3/4's
     each cover their WHOLE doc-specified criterion). Returns None if the protocol isn't one of
     these four, or if a required input is missing (e.g. no ITI-bearing trial found yet). """
     if protocol_name == 'stage2_threshold_staircase':
@@ -187,19 +229,54 @@ def _compute_simple_gates_met(protocol_name, trial_count, iti_end_s, direction_r
     if protocol_name == 'stage3_tone_side_association':
         return stage3_qualifying   # registered by the task (STAGE3_QUALIFYING) since 2026-11-11
     if protocol_name == 'stage4_clicks_direction':
+        if stage4_gates_met is not None:
+            return stage4_gates_met   # registered by the task (STAGE4_GATES_MET) since 2026-12-04
+        # Older sessions had no staircases in Stage 4 (the former Stage 5 ran them until 2026-12-04): judged
+        # on the rest of the gate, as they were then.
         return staircase.stage4_gates_met(accuracy_aos or 0.0, abort_rate or 0.0, trial_count,
-                                          click_criterion_met=click_criterion_met)
-    if protocol_name == 'stage5_resume_staircases':
-        if response_threshold_end_deg is None or quiescence_end_s is None:
-            return None
-        response_frac = response_threshold_end_deg / threshold_final_deg
-        return staircase.stage5_gates_met(response_frac, quiescence_end_s, accuracy_aos or 0.0,
-                                           abort_rate or 0.0, trial_count)
+                                          click_criterion_met=click_criterion_met,
+                                          response_threshold_fraction=1.0,
+                                          quiescence_s=staircase.STAGE4_QUIESCENCE_CEILING_S)
     return None
+
+
+def _visited(trial, state):
+    """ True if `state` actually ran in this parsed trial (unvisited states carry nan). """
+    occ = trial['states'].get(state)
+    if not occ:
+        return False
+    occ = occ[-1] if isinstance(occ[0], (list, tuple)) else occ
+    return not session_csv_parser._isnan(occ[0])
 
 
 def _minutes(seconds):
     return round(seconds / 60.0, 1) if seconds is not None else None
+
+
+_ATTEMPT_VAL_PROTOCOLS = ('stage3_tone_side_association', 'stage4_clicks_direction')
+
+
+def _with_attempt_vals(vals, attempt):
+    """ A machine's vals with every session_csv_parser.ATTEMPT_KEYS entry replaced by its own
+    attempt's (dropped when the attempt has none). """
+    out = {k: v for k, v in vals.items() if k not in session_csv_parser.ATTEMPT_KEYS}
+    out.update(attempt)
+    return out
+
+
+def _counts_attempt(protocol_name, trial):
+    """ Whether this machine counts once for its attempt's TRIAL_TYPE tallies: the attempt's first
+    machine under attempt values, every machine otherwise (as before). """
+    return (protocol_name not in _ATTEMPT_VAL_PROTOCOLS
+            or session_csv_parser.is_attempt_start(trial))
+
+
+def _format_gamma_counts(gamma_counts):
+    """ '1 (40), 0.8 (21), 0.65 (19)': the gammas a session played, easiest first, with attempts;
+    None when there were none (Stages 1/2). """
+    if not gamma_counts:
+        return None
+    return ', '.join('{0:g} ({1})'.format(g, n) for g, n in sorted(gamma_counts.items(), reverse=True))
 
 
 def summarize_session(path, parsed=None):
@@ -227,17 +304,24 @@ def summarize_session(path, parsed=None):
     date = session_started.split(' ')[0] if session_started else ''
 
     trials = session_csv_parser.real_trials(trials)
+    if protocol_name in _ATTEMPT_VAL_PROTOCOLS:
+        # Each attempt's TRIAL_TYPE, TRIAL_SIDE, P_RIGHT_TARGET, QUIESCENCE_SCALE_S... are written
+        # before its first machine and so parsed into the PREVIOUS machine's vals; give every
+        # machine its own attempt's instead (session_csv_parser.attempt_vals(), 2026-12-17).
+        trials = [dict(t, vals=_with_attempt_vals(t['vals'], a)) for t, a in
+                  zip(trials, session_csv_parser.attempt_vals(trials, session_vals))]
 
     reward_count = withheld_count = no_movement_count = 0
     incorrect_count = wheel_abort_count = 0
     l_count = r_count = lick_count = consumed_reward_count = 0
 
-    # Stage 3/4/5 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
+    # Stage 3/4 only -- their own PROTOCOL_CONFIG entries produce 'incorrect'/'aborted' outcomes
     # (see session_csv_parser.PROTOCOL_CONFIG), so these stay 0 for Stage 1/2's rows, same as
     # incorrect_count/wheel_abort_count above already do.
     warmup_trial_count = repeat_trial_count = 0
     main_trial_total = main_trial_correct_count = 0
     aborts_quiescence = aborts_cue = aborts_delay = aborts_response = 0
+    gamma_counts = {}   # |GAMMA| -> attempts (Stage 3/4, 2026-12-23): which gammas were played
 
     # Consumed water uses the same rule as the Stage 1/2 water cap (water_tracker.py): a drop counts
     # once the animal licks after it was delivered, even if that lick lands in a later trial.
@@ -253,13 +337,22 @@ def summarize_session(path, parsed=None):
                     reward_start = occ[0]
                     break
         water.record_trial(session_csv_parser.lick_ins(trial), reward_start)
-        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4/5's own custom VAL -- absent (None)
+        trial_type = trial['vals'].get('TRIAL_TYPE')   # Stage 3/4's own custom VAL -- absent (None)
                                                           # for Stage 1/2 and full_protocol_lookback_test
+        # 'Accuracy (gamma=1.0)': gamma-1 main trials only (Stage 4 mixes gammas since 2026-12-22;
+        # its gate uses gamma 1 since 2026-12-23). No GAMMA = gamma 1.
+        _g1 = True
+        if trial['vals'].get('GAMMA') is not None:
+            try:
+                _gg = trial['vals']['GAMMA']
+                _g1 = abs(float(_gg[-1] if isinstance(_gg, list) else _gg)) >= 1.0
+            except (TypeError, ValueError):
+                _g1 = True
         if outcome == 'rewarded':
             reward_count += 1
             if consumed:
                 consumed_reward_count += 1
-            if trial_type == 'main':
+            if trial_type == 'main' and _g1:
                 main_trial_total += 1
                 main_trial_correct_count += 1
         elif outcome == 'withheld':
@@ -268,7 +361,7 @@ def summarize_session(path, parsed=None):
             no_movement_count += 1
         elif outcome == 'incorrect':
             incorrect_count += 1
-            if trial_type == 'main':
+            if trial_type == 'main' and _g1:
                 main_trial_total += 1
         elif outcome == 'aborted':
             wheel_abort_count += 1
@@ -277,8 +370,8 @@ def summarize_session(path, parsed=None):
                 aborts_quiescence += 1
             elif epoch == 'cue':
                 aborts_cue += 1
-            elif epoch == 'delay':
-                aborts_delay += 1
+            elif epoch in ('delay', 'jitter'):   # Stage 3 since 2026-12-16 has no delay: its
+                aborts_delay += 1                 # 'jitter' aborts share the column
             elif epoch == 'response':
                 aborts_response += 1
         if side == 'L':
@@ -287,14 +380,36 @@ def summarize_session(path, parsed=None):
             r_count += 1
         lick_count += len(session_csv_parser.trial_licks(trial))   # chatter merged
 
-        if trial_type == 'warmup':
+        # One count per attempt: with attempt values, every machine of an attempt (Stage 3/4: cue
+        # and choice) carries its TRIAL_TYPE, so count it at the attempt's first machine only.
+        if protocol_name in _ATTEMPT_VAL_PROTOCOLS and _counts_attempt(protocol_name, trial):
+            _gv = trial['vals'].get('GAMMA')
+            _gv = _gv[-1] if isinstance(_gv, list) else _gv
+            try:   # no GAMMA (every Stage 3 session, Stage 4 before 2026-12-22): one-sided, gamma 1
+                _gk = abs(float(_gv)) if _gv is not None else 1.0
+            except (TypeError, ValueError):
+                _gk = 1.0
+            gamma_counts[_gk] = gamma_counts.get(_gk, 0) + 1
+        if trial_type == 'warmup' and _counts_attempt(protocol_name, trial):
             warmup_trial_count += 1
-        elif trial_type == 'repeat':
+        elif trial_type == 'repeat' and _counts_attempt(protocol_name, trial):
             repeat_trial_count += 1
 
     accuracy_aos = (main_trial_correct_count / float(main_trial_total)
                     if main_trial_total else None)
-    abort_rate = (wheel_abort_count / float(len(trials))) if trials else None
+    # Trials = ATTEMPTS. A Stage 3 attempt runs two Bpod machines (cue, then choice) unless it
+    # aborts in the cue machine, and each machine is its own parsed trial, so counting parsed trials
+    # over-counted trials and diluted the abort rate (UM001 20261215-133436: 601 machines, 28%
+    # aborts; 385 attempts, 44%). Fixed 2026-12-16 for Stage 3 only (spec stage3_dot_jitter bug 6):
+    # attempts = machines that ran CuePeriod. Every premature trial (cue/jitter WheelAbort, choice
+    # MovedBeforeDot, and DotTimeout) is an 'aborted' outcome. combine_group() sums
+    # trial_count, so a merged row's rate uses attempts too. Stage 4 the same since 2026-12-18 (its
+    # cue/choice machines were always two parsed trials; older Stage 4 rows are rebuilt that way too).
+    if protocol_name in ('stage3_tone_side_association', 'stage4_clicks_direction'):
+        attempt_count = sum(1 for t in trials if _visited(t, 'CuePeriod'))
+    else:
+        attempt_count = len(trials)
+    abort_rate = (wheel_abort_count / float(attempt_count)) if attempt_count else None
 
     # Session length on the Bpod clock: first trial's start -> last trial's end (TRIAL-BPOD-TIME).
     # It used to be max - min over every trial's EVENT times, but those are TRIAL-relative, so it
@@ -320,7 +435,7 @@ def summarize_session(path, parsed=None):
     session_end_reason = session_csv_parser.find_val_str_backward(trials, session_vals,
                                                                     'SESSION_END_REASON')
 
-    # Stage 3/4/5 only -- all from custom VALs those protocols' own task scripts register;
+    # Stage 3/4 only -- all from custom VALs those protocols' own task scripts register;
     # simply absent (None) for every other protocol.
     response_threshold_start_deg = session_csv_parser.find_val_forward(
         trials, session_vals, 'RESPONSE_THRESHOLD_DEG')
@@ -335,8 +450,6 @@ def summarize_session(path, parsed=None):
     click_level_attenuated = (_click_level_attenuated_raw == 'True'
                                if _click_level_attenuated_raw is not None else None)
     session_water_ul = session_csv_parser.find_val_backward(trials, session_vals, 'SESSION_WATER_UL')
-    staircase_advanced_this_session = session_csv_parser.find_val_str_backward(
-        trials, session_vals, 'STAIRCASE_ACTIVE_THIS_SESSION')
     git_commit = session_csv_parser.find_val_str_backward(trials, session_vals, 'GIT_COMMIT')
     target_spl_db = session_csv_parser.find_val_backward(trials, session_vals, 'TARGET_SPL_DB')
     left_freq_hz = session_csv_parser.find_val_backward(trials, session_vals, 'LEFT_FREQ_HZ')
@@ -357,10 +470,12 @@ def summarize_session(path, parsed=None):
     _stage3_qualifying_raw = session_csv_parser.find_val_str_backward(
         trials, session_vals, 'STAGE3_QUALIFYING')
     stage3_qualifying = (_stage3_qualifying_raw == 'True') if _stage3_qualifying_raw is not None else None
+    _stage4_gates_raw = session_csv_parser.find_val_str_backward(trials, session_vals, 'STAGE4_GATES_MET')
+    stage4_gates_met = (_stage4_gates_raw == 'True') if _stage4_gates_raw is not None else None
     simple_gates_met = _compute_simple_gates_met(
         protocol_name, len(trials), iti_end_s, direction_ratio_end, accuracy_aos, abort_rate,
         response_threshold_end_deg, threshold_final_deg, quiescence_end_s, click_criterion_met,
-        stage3_qualifying)
+        stage3_qualifying, stage4_gates_met)
 
     started_dt = session_csv_parser.parse_datetime(session_started)
     ended_dt = session_csv_parser.session_end_datetime(info, started_dt, session_duration_s)
@@ -372,9 +487,12 @@ def summarize_session(path, parsed=None):
     struct_mat_path = os.path.splitext(path)[0] + '_struct.mat'
     session_struct_path = struct_mat_path if os.path.exists(struct_mat_path) else None
 
-    correction_trial_count = sum(1 for t in trials if t['vals'].get('TRIAL_TYPE') == 'correction')
+    correction_trial_count = sum(1 for t in trials if t['vals'].get('TRIAL_TYPE') == 'correction'
+                                 and _counts_attempt(protocol_name, t))
     return dict(_session_val_fields(trials, session_vals), **{
         'correction_trial_count': correction_trial_count,
+        'gamma_counts': gamma_counts,
+        'gamma_levels_tested': _format_gamma_counts(gamma_counts),
         'session_started': session_started,
         'started_dt': started_dt,
         'ended_dt': ended_dt,
@@ -383,7 +501,7 @@ def summarize_session(path, parsed=None):
         'date': date,
         'time_of_day': time_of_day,
         'protocol': protocol_name,
-        'trial_count': len(trials),
+        'trial_count': attempt_count,
         'session_duration_s': session_duration_s,
         'session_duration_min': _minutes(session_duration_s),
         'reward_count': reward_count,
@@ -421,7 +539,6 @@ def summarize_session(path, parsed=None):
         'warmup_trial_count': warmup_trial_count,
         'repeat_trial_count': repeat_trial_count,
         'session_water_ul': session_water_ul,
-        'staircase_advanced_this_session': staircase_advanced_this_session,
         'git_commit': git_commit,
         'target_spl_db': target_spl_db,
         'left_freq_hz': left_freq_hz,
@@ -622,6 +739,12 @@ def combine_group(group):
     vals['withheld_pct'] = (round(100.0 * sum(s['withheld_count'] for s in group) / responded2, 1)
                             if responded2 and first['protocol'] == 'stage2_threshold_staircase' else None)
     vals['correction_trial_count'] = sum(s.get('correction_trial_count', 0) for s in group)
+    _gc = {}
+    for s in group:
+        for g, n in (s.get('gamma_counts') or {}).items():
+            _gc[g] = _gc.get(g, 0) + n
+    vals['gamma_counts'] = _gc
+    vals['gamma_levels_tested'] = _format_gamma_counts(_gc)
     return dict(vals, **{
         'session_started': '; '.join(s['session_started'] for s in group),
         'protocol': first['protocol'],
@@ -667,7 +790,6 @@ def combine_group(group):
         'warmup_trial_count': sum(s['warmup_trial_count'] for s in group),
         'repeat_trial_count': sum(s['repeat_trial_count'] for s in group),
         'session_water_ul': sum(water_vals) if water_vals else None,
-        'staircase_advanced_this_session': last['staircase_advanced_this_session'],
         'git_commit': last['git_commit'],
         'target_spl_db': last['target_spl_db'],
         'left_freq_hz': last['left_freq_hz'],
@@ -716,6 +838,10 @@ COLUMNS = [
     ('weight_after_task_g', 'Weight after task (g)'),   # MANUAL, same treatment as weight_g
     ('weight_after_task_pct', 'Weight after task %'),   # formula, same treatment as weight_pct --
                                                          # references weight_after_task_g instead
+    ('baseline_weight_g', 'Baseline (g)'),   # MANUAL-like: the baseline in effect for this row,
+                                             # frozen once written; a new row takes the header's
+                                             # current Baseline weight. Both % columns divide by it,
+                                             # so changing the baseline never rewrites older rows.
     ('hand_watered', 'Water given by hand after task'), # MANUAL, TRUE/FALSE
     ('trial_count', 'Trials'),
     ('session_duration_min', 'Duration (min)'),   # first trial start -> last trial end
@@ -747,9 +873,9 @@ COLUMNS = [
     ('withheld_pct', 'Withheld % (Stage 2)'),
     ('quiescence_scale_start_s', 'Quiescence scale start (s)'),
     ('quiescence_scale_end_s', 'Quiescence scale end (s)'),
-    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4/5 (whole
+    ('simple_gates_met', 'Simple gates met'),   # covers Stage 2 (partial) and Stage 3/4 (whole
                                                  # criterion) -- see _compute_simple_gates_met()
-    # Stage 3/4/5 only, below -- every cross-session-varying value those protocols' own task
+    # Stage 3/4 only, below -- every cross-session-varying value those protocols' own task
     # scripts track, so the training log has a column for each without opening a session struct.
     ('response_threshold_start_deg', 'Response Thresh Start (deg)'),
     ('response_threshold_end_deg', 'Response Thresh End (deg)'),
@@ -779,15 +905,48 @@ COLUMNS = [
     ('win_stay_weight', 'Win-stay weight'),
     ('click_criterion_met', 'Click criterion met'),
     ('advance_ready', 'Advance ready (Stage 3)'),
+    ('low_z_warning', 'Low click z at last step (Stage 3)'),
+    ('stage3_rules', 'Stage 3 rules'),
+    ('click_freq_override', 'Click freq override'),
+    ('right_turn_threshold_deg', 'Right-turn threshold (deg)'),
+    ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
+    ('stage4_done', 'Done (Stage 4)'),
+    ('stage4_rules', 'Stage 4 rules'),
+    ('premature_rate_main', 'Premature rate, main trials'),   # Stage 4; Stage 3 since 2026-12-22
+    ('abort_flash_on', 'Abort flash'),
+    ('abort_flash_next', 'Abort flash next'),
+    ('dot_diameter_px', 'Dot diameter (px)'),
+    ('two_sided_on', 'Two-sided clicks (Stage 4)'),
+    ('two_sided_next', 'Two-sided clicks next'),
+    ('gamma_levels_tested', 'Gamma levels tested'),   # 2026-12-23: |gamma| (attempts)
+    ('hold_clean_fraction', 'Clean holds at 0.55s'),
+    ('accuracy_gamma_100', 'Accuracy gamma 1 (Stage 4)'),
+    ('accuracy_gamma_80', 'Accuracy gamma 0.8 (Stage 4)'),
+    ('accuracy_gamma_65', 'Accuracy gamma 0.65 (Stage 4)'),
+    ('acc_gamma1', 'Accuracy gamma 1, gate (Stage 4)'),
+    ('gamma_mix_step', 'Gamma mix step'),
+    ('gamma_mix_step_next', 'Gamma mix step next'),
+    ('stage4_gamma_mix', 'Gamma mix (gamma:p)'),
+    ('main_trials_gamma_100', 'Main trials gamma 1'),
+    ('main_trials_gamma_80', 'Main trials gamma 0.8'),
+    ('main_trials_gamma_65', 'Main trials gamma 0.65'),
+    ('premature_rate_gamma_100', 'Premature rate gamma 1'),
+    ('premature_rate_gamma_80', 'Premature rate gamma 0.8'),
+    ('premature_rate_gamma_65', 'Premature rate gamma 0.65'),
+    ('median_rt_gamma_100', 'Median RT gamma 1 (s)'),
+    ('median_rt_gamma_80', 'Median RT gamma 0.8 (s)'),
+    ('median_rt_gamma_65', 'Median RT gamma 0.65 (s)'),
+    ('cue_abort_threshold_next_deg', 'Abort limit next (deg)'),
+    ('aborts_correct_dir', 'Early turns toward correct side'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),
     ('session_water_ul', 'Session Water (uL)'),
-    ('staircase_advanced_this_session', 'Staircase Advanced (Stage 5)'),
     ('git_commit', 'Git Commit'),
     ('target_spl_db', 'Target SPL (dB)'),
     ('hifi_sampling_rate_hz', 'HiFi rate (Hz)'),
     ('error_flash_s', 'Error flash (s)'),
+    ('incorrect_iti_s', 'Error ITI (s)'),
     ('left_freq_hz', 'Left Freq (Hz)'),
     ('right_freq_hz', 'Right Freq (Hz)'),
     ('num_sessions', 'Num. Sessions'),
@@ -796,7 +955,7 @@ COLUMNS = [
     ('session_csv_path', 'Session data (local path)'),
     ('session_struct_path', 'Session struct (local path)'),
 ]
-_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered'}
+_MANUAL_COLUMNS = {'weight_g', 'notes', 'weight_after_task_g', 'hand_watered', 'baseline_weight_g'}
 
 _HEADER_FIELD_LABELS = ['DOB', 'Sex', 'Strain', 'Baseline weight (g)']
 _BASELINE_WEIGHT_ROW = 2 + _HEADER_FIELD_LABELS.index('Baseline weight (g)')   # = 5
@@ -878,6 +1037,7 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
     notes_col = col_map.get('notes')
     weight_after_col = col_map.get('weight_after_task_g')
     hand_watered_col = col_map.get('hand_watered')
+    baseline_col = col_map.get('baseline_weight_g')
     for row in range(table_start_row + 1, ws.max_row + 1):
         key_val = ws.cell(row=row, column=key_col).value
         if not key_val:
@@ -892,6 +1052,8 @@ def _read_existing_manual_cells(ws, table_start_row, col_map):
                                      if weight_after_col else None),
             'hand_watered': (ws.cell(row=row, column=hand_watered_col).value
                               if hand_watered_col else None),
+            'baseline_weight_g': (ws.cell(row=row, column=baseline_col).value
+                                   if baseline_col else None),
         }
     return existing
 
@@ -909,7 +1071,7 @@ def _carry_forward_manual_cells(member_key_set, existing):
         if old_keys < member_key_set:   # strict subset
             return old_manual, True
     return {'weight_g': None, 'notes': None, 'weight_after_task_g': None,
-            'hand_watered': None}, False
+            'hand_watered': None, 'baseline_weight_g': None}, False
 
 
 def _write_row(ws, row, col_map, row_data):
@@ -936,14 +1098,24 @@ def _write_row(ws, row, col_map, row_data):
 
     # weight_pct/weight_after_task_pct are formulas (not hand-typed values), safe to refresh every
     # run regardless of whether the row is new or existing -- they only ever READ weight_g/
-    # weight_after_task_g + baseline, never write them.
+    # weight_after_task_g + this row's own Baseline (g), never write them.
+    baseline_col_letter = get_column_letter(col_map['baseline_weight_g'])
     for weight_key, pct_key in (('weight_g', 'weight_pct'),
                                  ('weight_after_task_g', 'weight_after_task_pct')):
         weight_col_letter = get_column_letter(col_map[weight_key])
         pct_cell = ws.cell(row=row, column=col_map[pct_key])
-        pct_cell.value = '=IFERROR({0}{1}/${2}${3},"")'.format(
-            weight_col_letter, row, _BASELINE_WEIGHT_COL_LETTER, _BASELINE_WEIGHT_ROW)
+        pct_cell.value = '=IFERROR({0}{1}/{2}{1},"")'.format(weight_col_letter, row,
+                                                               baseline_col_letter)
         pct_cell.number_format = '0.0%'
+
+
+def _baseline_number(value):
+    """ The header's Baseline weight cell as a number (it's hand-typed, so it may be text like
+    '24.5'); None when blank or not a number. """
+    try:
+        return float(value) if value not in (None, '') else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _write_section_header(ws, row, title, num_cols, fill_color):
@@ -963,6 +1135,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
     existing = _read_existing_manual_cells(ws, table_start_row, old_col_map)
 
     groups = group_sessions(sessions)
+    current_baseline = _baseline_number(
+        ws[_BASELINE_WEIGHT_COL_LETTER + str(_BASELINE_WEIGHT_ROW)].value)
 
     row_dicts = []
     new_count = updated_count = 0
@@ -974,6 +1148,8 @@ def _rewrite_subject_sheet(wb, subject, sessions):
         row['notes'] = manual.get('notes')
         row['weight_after_task_g'] = manual.get('weight_after_task_g')
         row['hand_watered'] = manual.get('hand_watered')
+        kept = manual.get('baseline_weight_g')
+        row['baseline_weight_g'] = kept if kept not in (None, '') else current_baseline
         if matched:
             updated_count += 1
         else:

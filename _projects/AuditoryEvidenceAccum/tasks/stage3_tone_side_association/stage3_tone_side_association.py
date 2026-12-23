@@ -3,7 +3,7 @@
 """
 training_protocol.md Revision 2, Stage 3 -- "tone-side association" (new stage, inserted ahead of
 what used to be Stage 3 -- see stage4_clicks_direction.py, pushed up to Stage 4 to make room, and
-stage5_resume_staircases.py, pushed up to Stage 5).
+stage5_resume_staircases.py, the former Stage 5, merged into Stage 4 on 2026-12-04).
 
 Aim: the click -> side association, from trial 1, with random sides and two temporary aids that
 fade on a fixed schedule (2026-11-11 spec A7; see _wheel_shaping_shared/stage3_scaffold.py). Every
@@ -12,45 +12,63 @@ within a block the last rewarded side predicts the next as well as the clicks do
 predictor wins (a win-stay/lose-shift agent scored 93-98% without listening), so overall accuracy
 couldn't show whether the association existed.
 
-  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stages 4/5.
+  - Sides come from the Hu debiaser (debiasing.HuDebiaser), as in Stage 4.
   - Correction trials (TRIAL_TYPE='correction'): after an error the next trial repeats the same side
     with probability P_CORR, with fresh clicks. They are left out of accuracy, the click-weight
     regression, the sub-chance stop and the debiaser's error rates, but count as choice history.
   - Click tail (CLICK_TAIL_MODE): the train keeps playing after the 0.35s cue window, through the
-    delay and J1 and on through the response window until the crossing, response timeout or abort
-    ('crossing'), so the sound is present at the turn and at reward. At the last fade step it stops
-    at dot onset ('dot_onset'), silent during the response as in Stage 4. CueComplete no longer
-    stops the HiFi; the state that ends the clicks sends the STOP (one per machine).
+    dot jitter and on through the response window until the crossing, response timeout or abort
+    ('crossing'), so the sound is present at the turn and at reward. At the last fade step the
+    train is only the 0.35s cue ('cue_end', since 2026-12-16; it played until the dot as
+    'dot_onset'): silent through the jitter and the response. CueComplete never stops the HiFi; in
+    'crossing' mode the choice-machine state that ends the trial sends the STOP (one per machine),
+    in 'cue_end' mode nothing does (the train has already ended). WheelAbort always does.
     CLICK_STOP_S / N_CLICKS_PLAYED log when it stopped and how many clicks played.
-  - Fade schedule, one step per qualifying session (>= 100 responded main trials, abort rate < 30%,
-    click-weight criterion met): P_CORR 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5 then 'dot_onset'.
-    Two consecutive sessions with click-weight z < 1 step back one step. Persisted as
+  - Fade schedule, one step per qualifying session (>= 100 responded main trials, premature rate
+    < 30% (since 2026-12-16; was the abort rate), click-weight criterion met): P_CORR 0.8/0.4/0.2, tail 'crossing' x2 then 'cue_end' (since
+    2026-12-04, 'cue_end' since 2026-12-16; it was 0.8/0.6/0.4/0.2/0/0, tail 'crossing' x5).
+    Two consecutive sessions with click-weight z < 1 step back one step, but never from the last
+    step (a STAGE3_LOW_Z_WARNING instead, 2026-12-16). Persisted as
     'stage3_progress'.
   - Click-weight criterion (choice_regression.py), registered each session as CLICK_WEIGHT,
     CLICK_WEIGHT_Z, PREV_CHOICE_WEIGHT, WIN_STAY_WEIGHT, CLICK_CRITERION_MET.
   - Reserve scaffold: an asymmetric threshold (correct turn 40% of nominal, wrong 130%) if the
     criterion was never met by the end of session 4 at step 0, fading to symmetric in 4 qualifying
     sessions before step 1. Uses threshold slots 0/1 (the steady +-4deg ones, which no state machine
-    listens to -- quiescence is checked in Python). Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
-  - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
-  - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step.
+    listens to -- quiescence is checked in Python). OFF since 2026-12-14
+    (stage3_scaffold.RESERVE_ASYM_ENABLED): the dot gain is sized to the nominal threshold, so at a
+    40% correct-turn threshold the dot stopped well short of the screen edge (UM002). A saved
+    asym_step is ignored. Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
+  - Since 2026-12-22 an abort no longer re-offers the same side (it did, as TRIAL_TYPE='repeat',
+    until then): the next trial is drawn as usual. Same in Stage 4.
+  - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step (since 2026-12-16;
+    1 from 2026-12-04).
+  - Premature trials (2026-12-16): a wheel abort in the cue or jitter, or a wheel not still at dot
+    onset / crossing in DotOn (pre_dot, MovedBeforeDot) -- all cost VAR_INCORRECT_ITI_S, re-offer
+    the same side (PREMATURE_TYPE; session PREMATURE_RATE) and flash the stimulus screen white for
+    VAR_ABORT_FLASH_S (inside that time; no LED). The dot is the go cue: any turn after it is the
+    choice, never punished as premature (the 150ms early-turn guard of 2026-12-16 was removed the
+    same day, per instruction).
+
+Trial timing (2026-12-16, STAGE3_RULES): hold -> 0.35s cue -> dot jitter U(0.05, 0.25)s -> dot.
+There is no cue-to-go delay in Stage 3 (Stage 4 keeps its own).
 
 Every other mechanic is unchanged from Stage 4: the quiescence hold, the in-trial wheel-excursion
-abort threshold, the 100-200ms delay, the dot choice period, reward/error/no-response handling, the
+abort threshold, the dot choice period, reward/error/no-response handling, the
 -6dB click attenuation for the first VAR_CLICK_ATTENUATION_SESSIONS full sessions, calibrated HiFi
 output, camera recording and session-struct export.
 
-The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-5 (2026-11-11 spec A6/B3).
+The cue is FIXED at VAR_STIM_DURATION_S = 0.35s through Stages 3-4 (2026-11-11 spec A6/B3).
 The former within-session cue-duration staircase is gone: it added a second change while
 direction was being learned, and with one-sided clicks it only added same-side clicks. A saved
 'stim_duration_s' other than 0.35s (from that staircase) is registered as
 STIM_DURATION_RESET_FROM_S; the key is no longer written.
 
 The ITIs are FIXED from Stage 3 on (2026-11-11 spec A2): correct VAR_ITI_S = 1.5s (where Stage 2
-leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 4.0s. A correct-ITI staircase raised the ITI on
+leaves 'iti_s'), error VAR_INCORRECT_ITI_S = 7.0s (4.0s until 2026-11-19). A correct-ITI staircase raised the ITI on
 correct streaks, which cut the reward rate for good performance and shrank the error/correct
 contrast from 2.7x toward 1.33x while direction was being learned. A saved 'iti_s' above 1.5s
-(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-5 no longer write 'iti_s'.
+(from the old ramp) is registered as ITI_RESET_FROM_S; Stages 3-4 no longer write 'iti_s'.
 
 Hardware/module connection plumbing, thread-inversion render loop, and camera integration are all
 reused as-is from _shared/ and mirror full_protocol_lookback_test.py's already-hardware-validated
@@ -78,6 +96,7 @@ sys.path.insert(0, os.path.join(_TASK_DIR, '..', '..', '..', '_shared'))
 sys.path.insert(0, os.path.join(_TASK_DIR, '..', '..', '..', '..', 'Calibration'))
 import staircase
 import stage3_scaffold
+import subject_overrides
 import debiasing
 import choice_regression
 import session_state
@@ -85,7 +104,8 @@ import session_struct_export
 import session_csv_parser
 import click_train_v2 as click_train
 from wheel_shaping_plots import WheelShapingPlots
-from bpod_trial_helpers import TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN
+from bpod_trial_helpers import (TrialRunner, was_visited, PC_EVENT_QUIESCENCE_MET, PC_EVENT_DOT_SHOWN,
+                                PC_EVENT_NOT_STILL)
 from trial_render import run_trial_render_loop, register_trial_timing, outcome_reached
 import host_clock
 import rotary_setup
@@ -213,6 +233,9 @@ VAR_QUIESCENCE_S = 0.1               # FIXED fallback only -- used unless 'quies
                                       # uninterrupted instead (see the trial loop below).
 VAR_STEADY_THRESHOLD_DEG = 4         # IBL convention, same as every other task -- hold-still deadzone
 VAR_RESPONSE_TIMEOUT_S = 5.0         # doc's own epoch table: response window <=5s
+VAR_PRE_DOT_STILL_DEG = 2.0          # 2026-12-16: when DotOn asks for the dot, the wheel must have
+VAR_PRE_DOT_STILL_WINDOW_S = 0.1     # moved <= 2deg over the last 100ms (zeros removed), else no dot
+                                      # and the trial is premature ('pre_dot', PC_NotStill)
 
 VAR_THRESHOLD_FINAL_DEG = 35         # matches this project's established final-task convention
 VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per explicit
@@ -220,24 +243,38 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
                                       # warmup excluded,
                                       # see session_trial_count below), same convention as Stage 4
 
-VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-5 (spec A6/B3)
-VAR_DELAY_DURATION_MIN_S = 0.1       # Tag A: cue-to-go gap, 100-200ms FIXED range at this stage
-VAR_DELAY_DURATION_MAX_S = 0.2       # (staircased 0-750ms only from Stage 7 onward, not built here)
+VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
+# No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
+# only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
+STAGE3_RULES = '2026-12-23'           # registered per session; change it whenever a Stage 3 rule
+                                      # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
+                                      # no early-turn guard, white-screen flash on aborts.
+                                      # '2026-12-18': a timeout costs the error ITI; session stops
+                                      # after 5 min with no choice / no trial started.
+                                      # '2026-12-21': the abort flash is off by default and
+                                      # switched on per animal (subject_overrides.abort_flash_on).
+                                      # '2026-12-22': no same-side repeat after an abort; the
+                                      # qualifying premature rate counts main trials only.
+                                      # '2026-12-23': the in-trial abort limit is at least 12.5deg
+                                      # (as Stage 4; per instruction).
+                                      # '2026-12-17': a response timeout counts in the Hu debiaser
+                                      # as an error on its side
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own
                                       # hardware-precedented value since the doc's real derivation
                                       # procedure (derive_intrial_threshold.py) only runs at the
-                                      # END of Stage 5. Replace the persisted 'in_trial_threshold_deg'
+                                      # END of Stage 4. Replace the persisted 'in_trial_threshold_deg'
                                       # once that has run at least once for this subject.
 
 VAR_ITI_S = 1.5                      # fixed correct-trial ITI from Stage 3 on (spec A2):
                                       # Stage 2's final 'iti_s'. No staircase after Stage 2.
-# An abort (wheel moved during cue, delay or J1) costs the same time as an error (spec A4):
+# An abort (wheel moved during the cue or the dot jitter) costs the same time as an error (spec A4):
 # AbortITI lasts VAR_INCORRECT_ITI_S. With a cheaper abort, breaking fixation would be the cheaper
 # exit from a trial the animal expects to get wrong -- concentrated at low |gamma| once the cue has
 # wrong-side clicks, which biases the psychometric and accumulator fits.
-VAR_INCORRECT_ITI_S = 4.0            # fixed error-trial ITI, per the doc's epoch table
+VAR_INCORRECT_ITI_S = 7.0            # fixed error-trial ITI (4.0s, the doc's epoch table, until
+                                      # 2026-11-19; raised per instruction with the flash removed)
 VAR_CONSUMPTION_WINDOW_S = 3.0       # not doc-specified for this stage -- same flagged/tunable
                                       # placeholder convention as every other unspecified duration
                                       # in this codebase; matches full_protocol_lookback_test.py's
@@ -251,9 +288,13 @@ VAR_REWARD_UL = float(os.environ.get('RUN_SESSION_REWARD_UL', 4.0))   # target r
                                       # falls back to the hardcoded default, unchanged behavior.
 VAR_REWARD_DURATION = get_reward_duration_s(VAR_REWARD_UL)
 
-VAR_DOT_ONSET_JITTER_MIN_S = 0.1     # J1 -- unchanged from every earlier stage
-VAR_DOT_ONSET_JITTER_MAX_S = 0.2     # (now a native, abort-guarded DotOnsetDelay state at the
-                                     # end of cue_sma -- see the trial loop)
+VAR_DOT_ONSET_JITTER_MIN_S = 0.05    # dot jitter (2026-12-16): cue end -> dot, U(0.05, 0.25)s,
+VAR_DOT_ONSET_JITTER_MAX_S = 0.25    # fixed for every mouse and session, so cue, dot and movement
+                                     # responses can be told apart. A native, abort-guarded
+                                     # DotOnsetDelay state at the end of cue_sma.
+VAR_DOT_PAINT_LAG_S = 0.043          # measured median, end of the cue machine -> dot on screen;
+                                     # subtracted from DotOnsetDelay's timer so the real wait is
+                                     # the drawn jitter
 VAR_DOT_DISAPPEAR_MIN_S = staircase.DOT_DISAPPEAR_MIN_S   # J2, shared by all stages (spec A5)
 VAR_DOT_DISAPPEAR_MAX_S = staircase.DOT_DISAPPEAR_MAX_S
 
@@ -295,8 +336,12 @@ VAR_SESSION_CAP_S = 45 * 60          # 45-minute cap, per explicit instruction (
 _, VAR_SESSION_CAP_S = session_csv_parser.compute_remaining_quota(
     os.path.dirname(os.path.abspath(os.getcwd())), os.path.basename(os.path.abspath(os.getcwd())),
     os.path.splitext(os.path.basename(__file__))[0], VAR_SUBJECT_ID, full_cap_s=VAR_SESSION_CAP_S)
-VAR_NO_INIT_TIMEOUT_S = 3 * 60       # ...or 3 continuous minutes with no trial initiated
+VAR_NO_INIT_TIMEOUT_S = 5 * 60       # ...or 5 continuous minutes with no trial initiated (3 min
+                                     # until 2026-12-18, per instruction)
 VAR_CONSECUTIVE_ABORT_LIMIT = 20     # ...or 20 consecutive aborts
+VAR_NO_CHOICE_TIMEOUT_S = 5 * 60     # ...or 5 minutes since the last L/R choice: timeouts and
+                                     # aborts don't reset it (2026-12-18, per instruction; until
+                                     # then 10 timeouts with no choice between them)
 VAR_SUBCHANCE_BLOCK_SIZE = 20        # ...or sub-chance accuracy across 3 consecutive 20-trial
 VAR_SUBCHANCE_BLOCKS = 3             # blocks at the easiest level (every trial, here)
 
@@ -310,8 +355,9 @@ SOFTCODE_DOT_ON = 1                  # sent by DotOn's entry: draw the dot (and 
 VAR_DOT_HANDSHAKE_TIMEOUT_S = 1.0    # DotOn -> DotTimeout if the PC hasn't confirmed the dot by then
 VAR_WAIT_QUIESCENCE_MAX_S = 3600.0   # WaitQuiescence's own timer ("as long as it takes")
 SOFTCODE_CROSSED = 2                 # sent by Reward/ErrorConsumption's entry: freeze the dot
-SOFTCODE_PUNISH = 3                  # sent by AbortPunish/ErrorPunish's entry: white screen flash,
-                                     # in lockstep with the native LED pulse
+SOFTCODE_PUNISH = 3                  # sent by ErrorPunish's entry (the error's outcome marker; a
+                                     # flash only with VAR_PUNISH_FLASH). Aborts send
+                                     # SOFTCODE_ABORT_FLASH (4) instead, see below.
 
 VAR_GO_CUE_LED_CHANNEL = 'PWM1'      # repurposed as a punishment signal only (abort / incorrect
                                       # choice) -- the dot alone is the go cue, see WheelDotPeriod.
@@ -323,6 +369,19 @@ VAR_ERROR_FLASH_DELAY_MIN_S = 0.7
 VAR_ERROR_FLASH_DELAY_MAX_S = 1.0
 VAR_ERROR_FLASH_S = 0.5              # 0.35s until 2026-11-16 (lengthened per instruction); punishment flash duration (LED + full-white screen), on
                                       # WheelAbort and the incorrect-choice path only.
+VAR_PUNISH_FLASH = False             # Stage 3 has no punishment flash since 2026-11-19 (per
+                                      # instruction: it didn't help and hindered) for ERRORS:
+                                      # ErrorPunish stays a 0s state sending SOFTCODE_PUNISH. Aborts
+                                      # flash the screen white again since 2026-12-16 (below).
+# Aborts (turns before the dot: cue/jitter wheel aborts, pre_dot) flash the stimulus screen white,
+# no LED (2026-12-16, per instruction); wrong choices stay dark (VAR_PUNISH_FLASH above). Its own
+# SoftCode, so the screen flash can't fire on an error; it is also the abort's outcome marker for
+# the next trial's audio upload. The flash is inside the abort's VAR_INCORRECT_ITI_S, not added.
+SOFTCODE_ABORT_FLASH = 4
+VAR_ABORT_FLASH_S = 0.1   # 0.5 until 2026-12-17 (per instruction)
+ABORT_PUNISH_OUTPUTS = [('SoftCode', SOFTCODE_ABORT_FLASH)]
+PUNISH_STATE_S = VAR_ERROR_FLASH_S if VAR_PUNISH_FLASH else 0
+PUNISH_OUTPUTS = ([(VAR_GO_CUE_LED_CHANNEL, 255)] if VAR_PUNISH_FLASH else []) + [('SoftCode', SOFTCODE_PUNISH)]
 
 VAR_CAMERA_INDEX = None
 VAR_CAMERA_OUTPUT_PATH = 'session_video.avi'
@@ -343,9 +402,10 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own advancement gate (stage3_sessions_history)
     'stage3_progress': dict(stage3_scaffold.DEFAULT_PROGRESS),   # fade step, reserve scaffold, ...
-    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-5
+    'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
     'stim_duration_s': VAR_STIM_DURATION_S,   # read only, to report a value left by the old cue
                                                # staircase; never written since 2026-11-11
+    'abort_flash_on': None,          # None = not decided yet (subject_overrides.ABORT_FLASH_INITIAL)
     'quiescence_unlocked': False,    # set by Stage 2 only -- fallback for a subject that somehow
                                       # skipped it (see VAR_QUIESCENCE_S above).
     'quiescence_s': staircase.QUIESCENCE_FLOOR_S,
@@ -354,7 +414,13 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
 })
 
 VAR_RESPONSE_THRESHOLD_DEG = state.get('threshold_fraction') * VAR_THRESHOLD_FINAL_DEG
-VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
+# In-trial abort limit: at least 12.5deg since 2026-12-23 (per instruction, as Stage 4 since
+# 2026-12-22); a saved 10deg placeholder is raised at start and saved at the end.
+VAR_CUE_ABORT_THRESHOLD_MIN_DEG = 12.5
+_saved_cue_abort_deg = state.get('in_trial_threshold_deg')
+VAR_CUE_ABORT_THRESHOLD_DEG = max(_saved_cue_abort_deg, VAR_CUE_ABORT_THRESHOLD_MIN_DEG)
+CUE_ABORT_THRESHOLD_RAISED_FROM_DEG = (_saved_cue_abort_deg
+                                       if VAR_CUE_ABORT_THRESHOLD_DEG > _saved_cue_abort_deg + 1e-9 else None)
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 
 STIM_DURATION_RESET_FROM_S = (state.get('stim_duration_s')
@@ -375,16 +441,40 @@ if quiescence_unlocked:
 progress = dict(stage3_scaffold.DEFAULT_PROGRESS)
 progress.update(state.get('stage3_progress') or {})
 VAR_FADE_STEP = progress['fade_step']
-VAR_ASYM_STEP = progress['asym_step']              # None = symmetric threshold (the normal case)
+# None = symmetric threshold (the normal case). The reserve scaffold is turned off, so a saved step
+# is ignored (stage3_scaffold.RESERVE_ASYM_ENABLED); end_session() then clears it.
+VAR_ASYM_STEP = progress['asym_step'] if stage3_scaffold.RESERVE_ASYM_ENABLED else None
 VAR_P_CORR = stage3_scaffold.p_corr(VAR_FADE_STEP, VAR_ASYM_STEP)
 VAR_CLICK_TAIL_MODE = stage3_scaffold.tail_mode(VAR_FADE_STEP)
 VAR_ASYM_CORRECT_FRACTION, VAR_ASYM_WRONG_FRACTION = stage3_scaffold.asym_fractions(VAR_ASYM_STEP)
-# How long the click train runs: through the delay and J1, plus the whole response window when
-# the tail plays until the crossing.
-VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DELAY_DURATION_MAX_S + VAR_DOT_ONSET_JITTER_MAX_S
-                     + (VAR_RESPONSE_TIMEOUT_S if VAR_CLICK_TAIL_MODE == 'crossing' else 0.0))
+# How long the click train runs: 'crossing' -- through the longest jitter and the whole response
+# window (+0.1s margin), stopped by the state that ends the trial; 'cue_end' -- the 0.35s cue only.
+VAR_CLICK_TRAIN_S = (VAR_STIM_DURATION_S + VAR_DOT_ONSET_JITTER_MAX_S + VAR_RESPONSE_TIMEOUT_S + 0.1
+                     if VAR_CLICK_TAIL_MODE == 'crossing' else VAR_STIM_DURATION_S)
+# 'cue_end': no click can play after the cue, so CLICK_STOP_S is capped there.
+CLICK_STOP_CAP_S = VAR_STIM_DURATION_S if VAR_CLICK_TAIL_MODE == 'cue_end' else None
 debiaser = debiasing.HuDebiaser(history=state.get('hu_debias_history'))
 sides = stage3_scaffold.Stage3Sides(debiaser, VAR_P_CORR, np.random)
+
+# --- per-animal overrides (subject_overrides.py; only UM002 has any) ----------------------------------
+# For every other subject these are exactly the normal values: 4/10 kHz clicks, no right-turn
+# threshold (RIGHT_TURN_DEG None), so everything below takes the normal path.
+LEFT_HZ, RIGHT_HZ = subject_overrides.click_frequencies(
+    VAR_SUBJECT_ID, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+CLICK_FREQ_OVERRIDE = subject_overrides.frequency_override_label(VAR_SUBJECT_ID)
+CLICK_FREQ_KWARGS = ({'left_freq_hz': LEFT_HZ, 'right_freq_hz': RIGHT_HZ}
+                     if CLICK_FREQ_OVERRIDE is not None else {})
+subject_overrides.require_sound_calibration(VAR_SUBJECT_ID, VAR_TARGET_SPL_DB)   # before any hardware
+# A smaller threshold for every right turn (raw negative rotary: the turn that moves the dot right,
+# correct on R-click trials), grown after good sessions until it equals VAR_RESPONSE_THRESHOLD_DEG.
+RIGHT_TURN_DEG = subject_overrides.right_turn_threshold(
+    VAR_SUBJECT_ID, state.data.get('right_turn_threshold_deg'), VAR_RESPONSE_THRESHOLD_DEG)
+NEG_RESPONSE_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG if RIGHT_TURN_DEG is None else RIGHT_TURN_DEG
+# The white-screen flash on a turn before the dot: off by default since 2026-12-21, switched on
+# per animal (saved 'abort_flash_on'; an override beats it -- UM002 is forced off). The abort
+# itself -- 7s, same side again, SoftCode 4 as the outcome marker -- is the same for every animal.
+ABORT_FLASH_SAVED = subject_overrides.abort_flash_saved_start(VAR_SUBJECT_ID, state.get('abort_flash_on'))
+ABORT_FLASH_ON = subject_overrides.abort_flash_on(VAR_SUBJECT_ID, state.get('abort_flash_on'))
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -401,7 +491,7 @@ reset_positions_trigger_id, rotary_channel = rotary_setup.build_reset_trigger(
 # correct turn's lower threshold and slots 2/3 the wrong turn's higher one.
 if VAR_ASYM_STEP is None:
     ALL_THRESHOLDS_DEG = [-VAR_STEADY_THRESHOLD_DEG, VAR_STEADY_THRESHOLD_DEG,
-                           -VAR_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
+                           -NEG_RESPONSE_THRESHOLD_DEG, VAR_RESPONSE_THRESHOLD_DEG,
                            -VAR_CUE_ABORT_THRESHOLD_DEG, VAR_CUE_ABORT_THRESHOLD_DEG]
 else:
     _correct_deg = VAR_ASYM_CORRECT_FRACTION * VAR_RESPONSE_THRESHOLD_DEG
@@ -422,19 +512,22 @@ UNREWARDED_EVENT = {'R': right_event, 'L': left_event}
 # The render loop's position fallback must not freeze the dot before the wrong turn's (higher)
 # threshold has actually been crossed.
 RENDER_THRESHOLD_DEG = VAR_RESPONSE_THRESHOLD_DEG * max(1.0, VAR_ASYM_WRONG_FRACTION)
+if RIGHT_TURN_DEG is not None:   # per-animal right-turn threshold: (negative, positive)
+    RENDER_THRESHOLD_DEG = (RIGHT_TURN_DEG, RENDER_THRESHOLD_DEG)
 
 hifi = hifi_setup.connect_hifi(my_bpod, sampling_rate=VAR_HIFI_SAMPLING_RATE)
 hifi_stop_msg_id, hifi_channel = hifi_setup.build_stop_trigger(my_bpod)
 
 VAR_LEFT_AMPLITUDE_SCALE, VAR_RIGHT_AMPLITUDE_SCALE = hifi_setup.compute_calibrated_amplitudes(
-    VAR_TARGET_SPL_DB, click_train.VAR_LEFT_FREQ_HZ, click_train.VAR_RIGHT_FREQ_HZ)
+    VAR_TARGET_SPL_DB, LEFT_HZ, RIGHT_HZ)
 
-my_bpod.register_value('LEFT_THRESHOLD_DEG', -VAR_RESPONSE_THRESHOLD_DEG)
+my_bpod.register_value('LEFT_THRESHOLD_DEG', -NEG_RESPONSE_THRESHOLD_DEG)   # raw-sign names
 my_bpod.register_value('RIGHT_THRESHOLD_DEG', VAR_RESPONSE_THRESHOLD_DEG)
 my_bpod.register_value('GIT_COMMIT', _git_commit())
 my_bpod.register_value('REWARD_UL', VAR_REWARD_UL)
 lick_input.register_lick_input(my_bpod)   # LICK_INPUT=Port1 (logged names), LICK_INPUT_PHYSICAL
-my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3=PunishFlash')   # Bpod->PC SoftCode numbers (SOFTCODE rows)
+my_bpod.register_value('SOFTCODE_MAP', '1=DotOnRequest,2=OutcomeFreeze,3={0},4=AbortFlash'.format(
+    'PunishFlash' if VAR_PUNISH_FLASH else 'Error'))   # Bpod->PC SoftCode numbers (SOFTCODE rows)
 # What compute_remaining_quota() found at startup (an interrupted-and-restarted bout shortens this
 # session's quota) -- registered so a surprisingly short session is traceable to its cause.
 my_bpod.register_value('QUOTA_REDUCED_BY', session_csv_parser.LAST_QUOTA_INFO.get('used_trials', 0))
@@ -442,15 +535,31 @@ my_bpod.register_value('QUOTA_CHAIN_SESSIONS',
                        ','.join(session_csv_parser.LAST_QUOTA_INFO.get('chain_sessions', [])))
 my_bpod.register_value('TARGET_SPL_DB', VAR_TARGET_SPL_DB)
 my_bpod.register_value('HIFI_SAMPLING_RATE', hifi.sampling_rate)
-my_bpod.register_value('ERROR_FLASH_S', VAR_ERROR_FLASH_S)
+my_bpod.register_value('ERROR_FLASH_S', PUNISH_STATE_S)   # 0 = no flash
+# white screen on aborts, no LED; when off the abort's timing is unchanged, the screen just isn't
+# flashed
+my_bpod.register_value('ABORT_FLASH_ON', ABORT_FLASH_ON)
+my_bpod.register_value('ABORT_FLASH_S', VAR_ABORT_FLASH_S if ABORT_FLASH_ON else 0)
+if 'abort_flash' in subject_overrides.OVERRIDES.get(VAR_SUBJECT_ID, {}):
+    my_bpod.register_value('ABORT_FLASH_OVERRIDE', 'on' if ABORT_FLASH_ON else 'off')
+my_bpod.register_value('INCORRECT_ITI_S', VAR_INCORRECT_ITI_S)
+# A response timeout costs the error ITI too (2026-12-18, per instruction; was VAR_ITI_S): its
+# NoResponse state goes to IncorrectITI.
+my_bpod.register_value('NO_RESPONSE_ITI_S', VAR_INCORRECT_ITI_S)
+my_bpod.register_value('NO_INIT_TIMEOUT_S', VAR_NO_INIT_TIMEOUT_S)
+my_bpod.register_value('NO_CHOICE_TIMEOUT_S', VAR_NO_CHOICE_TIMEOUT_S)
 if STIM_DURATION_RESET_FROM_S is not None:
     my_bpod.register_value('STIM_DURATION_RESET_FROM_S', STIM_DURATION_RESET_FROM_S)
 if ITI_RESET_FROM_S is not None:
     my_bpod.register_value('ITI_RESET_FROM_S', ITI_RESET_FROM_S)
     print("ITI fixed at {0:.2f}s from Stage 3 on (saved value was {1:.2f}s)".format(
         VAR_ITI_S, ITI_RESET_FROM_S), flush=True)
-my_bpod.register_value('LEFT_FREQ_HZ', click_train.VAR_LEFT_FREQ_HZ)
-my_bpod.register_value('RIGHT_FREQ_HZ', click_train.VAR_RIGHT_FREQ_HZ)
+my_bpod.register_value('LEFT_FREQ_HZ', LEFT_HZ)
+my_bpod.register_value('RIGHT_FREQ_HZ', RIGHT_HZ)
+if CLICK_FREQ_OVERRIDE is not None:
+    my_bpod.register_value('CLICK_FREQ_OVERRIDE', CLICK_FREQ_OVERRIDE)
+if RIGHT_TURN_DEG is not None:
+    my_bpod.register_value('RIGHT_TURN_THRESHOLD_DEG', RIGHT_TURN_DEG)
 my_bpod.register_value('FADE_STEP', VAR_FADE_STEP)
 my_bpod.register_value('P_CORR', VAR_P_CORR)
 my_bpod.register_value('CLICK_TAIL_MODE', VAR_CLICK_TAIL_MODE)
@@ -459,6 +568,11 @@ if VAR_ASYM_STEP is not None:
     my_bpod.register_value('ASYM_CORRECT_THRESHOLD_DEG', _correct_deg)
     my_bpod.register_value('ASYM_WRONG_THRESHOLD_DEG', _wrong_deg)
 my_bpod.register_value('HU_HISTORY_SEEDED', debiaser.seeded_trials)
+my_bpod.register_value('STAGE3_RULES', STAGE3_RULES)
+if CUE_ABORT_THRESHOLD_RAISED_FROM_DEG is not None:
+    my_bpod.register_value('CUE_ABORT_THRESHOLD_RAISED_FROM_DEG', CUE_ABORT_THRESHOLD_RAISED_FROM_DEG)
+    print("In-trial abort limit {0:.1f}deg (minimum; saved value was {1:.1f}deg)".format(
+        VAR_CUE_ABORT_THRESHOLD_DEG, CUE_ABORT_THRESHOLD_RAISED_FROM_DEG), flush=True)
 
 log_python_t0 = host_clock.now()
 runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POLL_HZ,
@@ -467,7 +581,7 @@ runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POL
 runner.start()   # starts the rotary's own session-long USB stream (see rotary_stream.py) -- from
                   # here on, never call an ack-reading rotary command directly.
 
-dot = dot_display.create_dot_display()
+dot = dot_display.create_dot_display(diameter_scale=staircase.DOT_DIAMETER_SCALE)   # 1.25x (2026-12-21)
 dot.show()
 dot.clear()
 
@@ -480,6 +594,7 @@ my_bpod.register_value('CAMERA_START_TIME', camera.start_time_s)
 my_bpod.register_value('CAMERA_OUTPUT_PATH', camera.output_path)
 my_bpod.register_value('CAMERA_FPS', camera.fps)
 my_bpod.register_value('CAMERA_BACKEND', camera.backend)
+my_bpod.register_value('DOT_DIAMETER_PX', dot_display.scaled_diameter_px(staircase.DOT_DIAMETER_SCALE))
 
 # Geometry-aware gain (same derivation as every other dot-coupled script), signed via
 # rotary_setup.screen_direction_gain() for this rig's confirmed wheel->screen direction.
@@ -489,6 +604,17 @@ dot_gain = rotary_setup.screen_direction_gain(
 dot.set_deg_to_px_gain(dot_gain)
 print("Dot gain calibrated to {0:.2f} px/wheel-deg (screen width {1}px, response threshold "
       "{2:.1f}deg)".format(dot_gain, screen_width_px, VAR_RESPONSE_THRESHOLD_DEG), flush=True)
+if RIGHT_TURN_DEG is not None:
+    # the dot reaches the same screen edge at the right turn's own (smaller) threshold
+    neg_dot_gain = rotary_setup.screen_direction_gain(
+        (VAR_DOT_EDGE_FRACTION * (screen_width_px / 2.0)) / RIGHT_TURN_DEG)
+    dot.set_deg_to_px_gains(neg_dot_gain, dot_gain)
+    print("{0}: right turns cross at {1:.1f}deg (left {2:.1f}deg), dot gain {3:.2f} px/deg for "
+          "right turns".format(VAR_SUBJECT_ID, RIGHT_TURN_DEG, VAR_RESPONSE_THRESHOLD_DEG,
+                               neg_dot_gain), flush=True)
+if CLICK_FREQ_OVERRIDE is not None:
+    print("{0}: clicks at L {1} Hz / R {2} Hz (override {3})".format(
+        VAR_SUBJECT_ID, LEFT_HZ, RIGHT_HZ, CLICK_FREQ_OVERRIDE), flush=True)
 
 render_interval = 1.0 / VAR_RENDER_HZ
 
@@ -508,13 +634,19 @@ bench_plots = WheelShapingPlots(
 # --- trial loop -----------------------------------------------------------------------------------
 
 
-def _register_clicks_played(stop_t, audio_start_t, trial_clicks):
+def _register_clicks_played(stop_t, audio_start_t, trial_clicks, cap_s=None):
     """ CLICK_STOP_S: the HiFi STOP's state start minus the click train's time zero (the audio
-    start + CLICK_START_OFFSET_S), both host times; N_CLICKS_PLAYED: clicks before it. """
-    click_stop_s = stop_t - (audio_start_t + click_train.CLICK_START_OFFSET_S)
+    start + CLICK_START_OFFSET_S), both host times; N_CLICKS_PLAYED: clicks before it. cap_s: the
+    train's own end ('cue_end' mode), so CLICK_STOP_S = min(actual stop, cap_s); stop_t None = no
+    STOP before the train ended by itself. """
+    click_stop_s = (float('inf') if stop_t is None
+                    else stop_t - (audio_start_t + click_train.CLICK_START_OFFSET_S))
+    if cap_s is not None:
+        click_stop_s = min(click_stop_s, cap_s)
     runner.register('CLICK_STOP_S', round(click_stop_s, 4))
     runner.register('N_CLICKS_PLAYED', int(sum(1 for t in list(trial_clicks['left_times'])
                                                + list(trial_clicks['right_times']) if t < click_stop_s)))
+    return click_stop_s
 
 
 print("Starting Stage 3 -- fade step {0} (correction trials p={1:.1f}, click tail until {2}){3}, "
@@ -531,12 +663,19 @@ print("Starting Stage 3 -- fade step {0} (correction trials p={1:.1f}, click tai
           if _click_attenuation_remaining > 0 else 'FULL'), flush=True)
 
 session_start_time = host_clock.now()
+# for the dashboard's elapsed / time-left line (host_clock time, same as the cap check)
+my_bpod.register_value('SESSION_START_TIME', session_start_time)
+my_bpod.register_value('SESSION_CAP_S', VAR_SESSION_CAP_S)
 last_initiation_time = session_start_time
 session_reward_count = 0
 session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVANCE
 total_attempts = 0              # every trial attempt (warmup+main), feeds abort_rate
-total_aborts = 0
-consecutive_aborts = 0
+total_aborts = 0                # wheel aborts in the cue machine (cue / jitter)
+total_premature = 0             # every premature trial: wheel aborts + pre_dot
+main_attempts = 0               # main-trial attempts (no warm-up, no correction trials)...
+main_premature = 0              # ...and how many were premature: the gate's rate since 2026-12-22
+consecutive_aborts = 0          # premature trials in a row (any type)
+last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
                                  # accuracy_aos and the sub-chance stop
 choice_trials = []              # every responded trial, for the click-weight regression
@@ -545,8 +684,6 @@ warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WA
                               VAR_WARMUP_EXIT_MAX_BIAS)
 fresh_trial_count = 0           # non-repeat trial draws so far this session
 prev_error_side = None          # side of the previous responded trial if it was an error
-pending_repeat = False          # an abort re-offers the same side
-repeat_side = None
 
 
 warmup_exit_logged = False
@@ -577,7 +714,7 @@ def _make_trial_audio(side):
         clicks[0], hifi.sampling_rate,
         amplitude_scale_left=VAR_LEFT_AMPLITUDE_SCALE * attenuation_mult,
         amplitude_scale_right=VAR_RIGHT_AMPLITUDE_SCALE * attenuation_mult,
-        stim_duration_s=VAR_CLICK_TRAIN_S)
+        stim_duration_s=VAR_CLICK_TRAIN_S, **CLICK_FREQ_KWARGS)
     return clicks, np.array([left_wave, right_wave])
 
 
@@ -589,10 +726,13 @@ while True:
         session_end_reason = 'cap_90min'   # the label predates the 45-min cap
         break
     if now - last_initiation_time >= VAR_NO_INIT_TIMEOUT_S:
-        session_end_reason = 'no_initiation_3min'
+        session_end_reason = 'no_initiation_5min'
         break
     if consecutive_aborts >= VAR_CONSECUTIVE_ABORT_LIMIT:
         session_end_reason = 'consecutive_aborts'
+        break
+    if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:
+        session_end_reason = 'no_choice_5min'
         break
     if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
         recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
@@ -607,19 +747,16 @@ while True:
 
     trial += 1
     try:
-        if pending_repeat:
-            trial_type = 'repeat'
-            side = repeat_side
-            is_correction = False
-            pending_repeat = False
-        else:
-            fresh_trial_count += 1
-            side, is_correction = sides.next_side(prev_error_side)
-            trial_type = ('correction' if is_correction else
-                          'warmup' if warmup.next_is_warmup() else 'main')
-            if trial_type == 'main' and not warmup_exit_logged:
-                _log_warmup_exit()
-        # The debiaser's target for a fresh draw; a correction or repeat trial's side is fixed.
+        # Since 2026-12-22 (per instruction) an abort no longer re-offers the same side: every trial
+        # is drawn as usual (TRIAL_TYPE='repeat' is gone). Correction trials after ERRORS are
+        # unchanged.
+        fresh_trial_count += 1
+        side, is_correction = sides.next_side(prev_error_side)
+        trial_type = ('correction' if is_correction else
+                      'warmup' if warmup.next_is_warmup() else 'main')
+        if trial_type == 'main' and not warmup_exit_logged:
+            _log_warmup_exit()
+        # The debiaser's target for a fresh draw; a correction trial's side is fixed.
         p_right_target = (debiaser.last['p_right'] if trial_type in ('warmup', 'main')
                           else (1.0 if side == 'R' else 0.0))
         hu_e = ((debiaser.last['e_right'], debiaser.last['e_left']) if trial_type in ('warmup', 'main')
@@ -649,6 +786,9 @@ while True:
             (trial_clicks, stim_seed, stim_resamples), trial_wave = _make_trial_audio(side)
             cue_slot = 0
         runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
+        # Drawn here so every trial (aborted ones too) logs its jitter.
+        dot_onset_jitter_s = random.uniform(VAR_DOT_ONSET_JITTER_MIN_S, VAR_DOT_ONSET_JITTER_MAX_S)
+        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)
 
         runner.register('TRIAL_TYPE', trial_type)
         runner.register('TRIAL_SIDE', side)
@@ -688,16 +828,15 @@ while True:
         print("Trial {0} ({1}): side={2}, n_L={3}, n_R={4}".format(
             trial, trial_type, side, trial_clicks['n_left'], trial_clicks['n_right']), flush=True)
 
-        delay_duration_this_trial = random.uniform(VAR_DELAY_DURATION_MIN_S,
-                                                     VAR_DELAY_DURATION_MAX_S)
         abort_timeout_this_trial = VAR_INCORRECT_ITI_S
-        # J1 is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay), so the wheel
-        # must stay within the cue-abort tolerance right up to the moment the dot appears -- the
-        # dot itself appears the instant `sma`'s first state (WheelDotPeriod) is entered, signalled
-        # by SoftCode, not by a host timer. (It used to appear at a host-timed `send_epoch + J1`,
-        # while WheelDotPeriod -- already listening for the choice -- started whenever the upload
-        # and RUN happened to finish.)
-        dot_onset_jitter_s = random.uniform(VAR_DOT_ONSET_JITTER_MIN_S, VAR_DOT_ONSET_JITTER_MAX_S)
+        abort_iti_after_flash_s = abort_timeout_this_trial - VAR_ABORT_FLASH_S   # flash + this = 7s
+        # The jitter is a native, abort-guarded state at the END of cue_sma (DotOnsetDelay): the
+        # cue-abort limit holds until the cue machine ends. The ~43ms after that, while the choice
+        # machine starts and DotOn waits for the PC to paint the dot, are guarded by DotOn's own
+        # abort/response events and the PC's stillness check (PC_NotStill). The dot appears when
+        # the PC paints it on DotOn's SoftCode, not on a host timer. DotOnsetDelay's timer is the
+        # drawn jitter minus that paint lag, so cue end -> dot on screen is the drawn jitter.
+        dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)
         disappear_delay_s = random.uniform(VAR_DOT_DISAPPEAR_MIN_S, VAR_DOT_DISAPPEAR_MAX_S)
         error_flash_delay_s = random.uniform(VAR_ERROR_FLASH_DELAY_MIN_S, VAR_ERROR_FLASH_DELAY_MAX_S)
 
@@ -718,23 +857,13 @@ while True:
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
-                Bpod.Events.Tup: 'DelayPeriod',
-            },
-            output_actions=[])
-
-        cue_sma.add_state(
-            state_name='DelayPeriod',
-            state_timer=delay_duration_this_trial,
-            state_change_conditions={
-                wheel_abort_event_neg: 'WheelAbort',
-                wheel_abort_event_pos: 'WheelAbort',
                 Bpod.Events.Tup: 'DotOnsetDelay',
             },
             output_actions=[])
 
         cue_sma.add_state(
             state_name='DotOnsetDelay',
-            state_timer=dot_onset_jitter_s,
+            state_timer=dot_onset_delay_timer_s,
             state_change_conditions={
                 wheel_abort_event_neg: 'WheelAbort',
                 wheel_abort_event_pos: 'WheelAbort',
@@ -752,13 +881,13 @@ while True:
         # a hardware signal, instead of the render loop's own threshold comparison.
         cue_sma.add_state(
             state_name='AbortPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=VAR_ABORT_FLASH_S,
             state_change_conditions={Bpod.Events.Tup: 'AbortITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=ABORT_PUNISH_OUTPUTS)
 
         cue_sma.add_state(
             state_name='AbortITI',
-            state_timer=abort_timeout_this_trial,
+            state_timer=abort_iti_after_flash_s,
             state_change_conditions={Bpod.Events.Tup: 'exit'},
             output_actions=[])
 
@@ -778,34 +907,56 @@ while True:
         # hardware again rather than assuming it still holds.
         rewarded_event = REWARDED_EVENT[side]
         unrewarded_event = UNREWARDED_EVENT[side]
-        # Which state stops the click train: dot onset at the last fade step, otherwise whichever
-        # state ends the response (crossing, timeout, or an early turn / missing dot).
+        # 'crossing': every state that ends the trial sends the HiFi STOP (exactly one per trial);
+        # 'cue_end': none -- the 0.35s train has already ended.
         stop_clicks = [(hifi_channel, hifi_stop_msg_id)]
-        stop_at_dot = VAR_CLICK_TAIL_MODE == 'dot_onset'
-        stop_on_end = [] if stop_at_dot else stop_clicks
+        stop_on_end = stop_clicks if VAR_CLICK_TAIL_MODE == 'crossing' else []
 
         # Built now (everything it needs is already known) so it can be uploaded and run the moment
         # cue_sma ends, from the same thread -- see _run_cue_then_choice() below.
         sma = StateMachine(my_bpod)
 
         # The choice window opens only once the PC confirms the dot is painted (same handshake as
-        # Stage 1/2); a turn before that ends the trial as MovedBeforeDot.
+        # Stage 1/2). The PC first checks the wheel was still over the last 100ms (PC_NotStill if
+        # not: the main fix for turns that start before the dot). A turn before that -- the 10deg abort or the response threshold crossed in
+        # DotOn (both armed by arm_rotary before RUN) -- ends the trial as MovedBeforeDot, a
+        # premature trial that costs the same as an abort (2026-12-16). The abort events are a
+        # backstop: the rotary is re-zeroed as the choice machine starts, so a turn already under
+        # way can travel 10deg without crossing the new zero's limit.
         sma.add_state(
             state_name='DotOn',
             state_timer=VAR_DOT_HANDSHAKE_TIMEOUT_S,
             state_change_conditions={
                 PC_EVENT_DOT_SHOWN: 'WheelDotPeriod',
+                PC_EVENT_NOT_STILL: 'MovedBeforeDot',   # the PC's stillness check failed
                 rewarded_event: 'MovedBeforeDot',
                 unrewarded_event: 'MovedBeforeDot',
+                wheel_abort_event_neg: 'MovedBeforeDot',
+                wheel_abort_event_pos: 'MovedBeforeDot',
                 Bpod.Events.Tup: 'DotTimeout',
             },
-            output_actions=[('SoftCode', SOFTCODE_DOT_ON)] + (stop_clicks if stop_at_dot else []))
+            output_actions=[('SoftCode', SOFTCODE_DOT_ON)])
 
         sma.add_state(
             state_name='MovedBeforeDot',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            state_change_conditions={Bpod.Events.Tup: 'PrematurePunish'},
             output_actions=stop_on_end)
+
+        # A turn before the dot in the choice machine: the white-screen flash (its SoftCode is also
+        # the outcome marker the next trial's audio upload waits for, as AbortPunish), then the rest
+        # of the abort/error ITI.
+        sma.add_state(
+            state_name='PrematurePunish',
+            state_timer=VAR_ABORT_FLASH_S,
+            state_change_conditions={Bpod.Events.Tup: 'PrematureITI'},
+            output_actions=ABORT_PUNISH_OUTPUTS)
+
+        sma.add_state(
+            state_name='PrematureITI',
+            state_timer=abort_iti_after_flash_s,
+            state_change_conditions={Bpod.Events.Tup: 'exit'},
+            output_actions=[])
 
         sma.add_state(
             state_name='DotTimeout',
@@ -813,6 +964,9 @@ while True:
             state_change_conditions={Bpod.Events.Tup: 'ITI'},
             output_actions=stop_on_end)
 
+        # The response window: the dot is the go cue, so any crossing from its onset is the choice.
+        # (A 150ms early-turn guard, WheelDotPeriod -> WheelResponse with EarlyTurn, ran briefly on
+        # 2026-12-16 and was removed the same day, per instruction.)
         sma.add_state(
             state_name='WheelDotPeriod',
             state_timer=VAR_RESPONSE_TIMEOUT_S,
@@ -843,9 +997,9 @@ while True:
 
         sma.add_state(
             state_name='ErrorPunish',
-            state_timer=VAR_ERROR_FLASH_S,
+            state_timer=PUNISH_STATE_S,
             state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
-            output_actions=[(VAR_GO_CUE_LED_CHANNEL, 255), ('SoftCode', SOFTCODE_PUNISH)])
+            output_actions=PUNISH_OUTPUTS)
 
         sma.add_state(
             state_name='IncorrectITI',
@@ -856,7 +1010,8 @@ while True:
         sma.add_state(
             state_name='NoResponse',
             state_timer=0,
-            state_change_conditions={Bpod.Events.Tup: 'ITI'},
+            # as costly as an error since 2026-12-18 (per instruction): 'ITI' (1.5s) before
+            state_change_conditions={Bpod.Events.Tup: 'IncorrectITI'},
             output_actions=stop_on_end)
 
         sma.add_state(
@@ -879,6 +1034,7 @@ while True:
         choice_started = threading.Event()
         decision_done = threading.Event()
         cue_audio = {}
+        click_stop_s = None   # for the live click raster
 
         def _start_cue_audio():
             # Called by the render loop the moment quiescence is met and the cue machine has been
@@ -950,17 +1106,23 @@ while True:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
         next_audio.prepare_after_outcome(
             _make_trial_audio,
-            lambda: outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
-                                    SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S),
+            # An abort (AbortPunish in the cue machine, PrematurePunish in the choice machine) is
+            # marked by SOFTCODE_ABORT_FLASH, which outcome_reached() doesn't know about.
+            lambda: (outcome_reached(runner, choice_started, SOFTCODE_DOT_ON, SOFTCODE_CROSSED,
+                                     SOFTCODE_PUNISH, VAR_RESPONSE_TIMEOUT_S)
+                     or runner.softcode_seen(SOFTCODE_ABORT_FLASH) is not None),
             decision_done)
 
         render = run_trial_render_loop(
             runner, dot, camera, decision_done, RENDER_THRESHOLD_DEG, disappear_delay_s,
             render_interval, SOFTCODE_DOT_ON, (SOFTCODE_CROSSED,),
             quiescence=(quiescence_duration_this_trial, VAR_STEADY_THRESHOLD_DEG),
-            punish_softcode=SOFTCODE_PUNISH, punish_flash_s=VAR_ERROR_FLASH_S,
+            # aborts only; errors don't flash. None = no flash (per-animal override)
+            punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None,
+            punish_flash_s=VAR_ABORT_FLASH_S,
             on_quiescence_met=_start_cue_audio, dot_phase_event=choice_started,
-            quiescence_gate=audio_uploaded)
+            quiescence_gate=audio_uploaded,
+            still_check_deg=VAR_PRE_DOT_STILL_DEG, still_check_window_s=VAR_PRE_DOT_STILL_WINDOW_S)
         n_breaks = runner.quiescence_breaks
         last_initiation_time = host_clock.now()
         if quiescence_unlocked:
@@ -1007,20 +1169,25 @@ while True:
         cue_lick_times_abs = cue_result['lick_times_abs']
 
         total_attempts += 1
+        if trial_type == 'main':
+            main_attempts += 1
 
         if aborted:
             total_aborts += 1
+            total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
-            abort_epoch = 'delay' if was_visited(cue_visited, 'DelayPeriod') else 'cue'
+            abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
             runner.register('ABORT', abort_time_abs)
             runner.register('ABORT_EPOCH', abort_epoch)
             runner.register('ABORT_ITI_S', abort_timeout_this_trial)
+            runner.register('PREMATURE_TYPE', abort_epoch)   # 'cue' or 'jitter'
             if 't' in cue_audio:   # the abort's HiFi STOP ended the click train
-                _register_clicks_played(cue_send_t + cue_visited['WheelAbort'][-1][0],
-                                        cue_audio['t'], trial_clicks)
-            pending_repeat = True
-            repeat_side = side
+                click_stop_s = _register_clicks_played(
+                    cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks,
+                    cap_s=CLICK_STOP_CAP_S)
             # 'INCLUDED' means: did this trial produce a genuine L/R response (Reward or
             # ErrorConsumption)? False here (and for NoResponse) -- analysis applies its own
             # filters downstream, this is not a second, redundant filter.
@@ -1033,10 +1200,11 @@ while True:
             bench_plots.add_trial(side, 0.0, VAR_RESPONSE_THRESHOLD_DEG, 'Abort',
                                    lick_times_abs=cue_lick_times_abs, trial_type=trial_type,
                                    p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1], iti_s=iti_this_trial,
-                                   stim_duration_s=stim_duration_this_trial)
+                                   stim_duration_s=stim_duration_this_trial,
+                                   click_times_l=trial_clicks['left_times'],
+                                   click_times_r=trial_clicks['right_times'],
+                                   click_stop_s=click_stop_s)
             continue
-
-        consecutive_aborts = 0
 
         if not decision_result.get('ran', False):
             print("Bpod stopped running trials (Stop/Kill) -- ending session early after trial "
@@ -1047,7 +1215,6 @@ while True:
         # (see TrialRunner.run_trial_state_machine()).
         send_t = runner.last_run_t
         runner.register('SM_RUN_TIME', send_t)
-        runner.register('DOT_ONSET_JITTER_S', dot_onset_jitter_s)
         runner.register('CUE_TO_CHOICE_GAP_MS', (send_t - cue_result['return_t']) * 1e3)
         register_trial_timing(runner, render, quiescence_duration_this_trial, n_breaks, None,
                               my_bpod.session.current_trial.states_durations, send_t,
@@ -1055,6 +1222,13 @@ while True:
 
         visited = my_bpod.session.current_trial.states_durations
         choice_events = my_bpod.session.current_trial.get_all_timestamps_by_event()
+        if render['pre_dot_movement_deg'] is not None:   # the stillness check ran (DotOn reached)
+            runner.register('PRE_DOT_MOVEMENT_DEG', round(render['pre_dot_movement_deg'], 2))
+        # Realised jitter: dot onset (WheelDotPeriod start) - DotOnsetDelay start, host clock.
+        if was_visited(visited, 'WheelDotPeriod') and was_visited(cue_visited, 'DotOnsetDelay'):
+            runner.register('DOT_ONSET_JITTER_ACTUAL_S', round(
+                (send_t + visited['WheelDotPeriod'][-1][0])
+                - (cue_send_t + cue_visited['DotOnsetDelay'][-1][0]), 4))
 
         if was_visited(visited, 'Reward'):
             outcome_state, outcome, rewarded = 'Reward', 'Reward', True
@@ -1068,6 +1242,20 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
+        # Premature trials in the choice machine: same cost as an abort (7s; a fresh side next since
+        # 2026-12-22; counted toward consecutive aborts); not choices, so not in the debiaser, the regression
+        # or accuracy, and prev_error_side is left as it was.
+        premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
+        if premature_type is not None:
+            total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
+            consecutive_aborts += 1
+            runner.register('PREMATURE_TYPE', premature_type)
+        else:
+            consecutive_aborts = 0
+        if outcome in ('Reward', 'NoReward'):   # a real L/R choice; timeouts/aborts don't count
+            last_choice_time = host_clock.now()
 
         if outcome_state == 'Reward':
             response = side
@@ -1087,11 +1275,14 @@ while True:
         if trial_type == 'main' and correct is not None:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
+        # The debiaser: responses, and since 2026-12-17 a response timeout as an error on its side;
+        # never a correction trial (spec A7) or an abort (stage3_scaffold.debiaser_entry()).
+        hu_entry = stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)
+        if hu_entry is not None:
+            debiaser.record(*hu_entry)
         if correct is not None:
             if trial_type == 'correction':
                 correction_trial_count += 1
-            else:   # correction trials are not current trials of the debiaser (spec A7)
-                debiaser.record(side, correct)
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
                                   'fit': trial_type == 'main'})
             prev_error_side = side if correct is False else None
@@ -1099,9 +1290,12 @@ while True:
             prev_error_side = None
 
         # When the click train stopped, and how many clicks the animal heard.
-        _stop_state = 'DotOn' if VAR_CLICK_TAIL_MODE == 'dot_onset' else outcome_state
-        if 't' in cue_audio and _stop_state in visited and was_visited(visited, _stop_state):
-            _register_clicks_played(send_t + visited[_stop_state][-1][0], cue_audio['t'], trial_clicks)
+        if 't' in cue_audio and VAR_CLICK_TAIL_MODE == 'cue_end':   # ended with the cue
+            click_stop_s = _register_clicks_played(None, cue_audio['t'], trial_clicks,
+                                                   cap_s=CLICK_STOP_CAP_S)
+        elif 't' in cue_audio and outcome_state in visited and was_visited(visited, outcome_state):
+            click_stop_s = _register_clicks_played(send_t + visited[outcome_state][-1][0],
+                                                   cue_audio['t'], trial_clicks)
 
         consumption_state_name = {'Reward': 'Consumption',
                                    'ErrorConsumption': 'ErrorConsumption'}.get(outcome_state)
@@ -1143,20 +1337,26 @@ while True:
         if rewarded:
             reward_time_abs = send_t + visited['Reward'][-1][0]
 
-        # WheelDotPeriod is state index 0 of `sma`, so its own trial-relative outcome timestamp IS
-        # already "time since go-cue" -- no extra send_t arithmetic needed. click_diff (signed
-        # click-count evidence) feeds the psychometric curve; both are None (and simply not fed to
-        # the panel) for a NoResponse trial, matching add_trial()'s own gating.
-        response_time_s = (visited[outcome_state][-1][0]
+        # Response time = the crossing (outcome state's start) - WheelDotPeriod's start (the dot
+        # onset); DotOn, the handshake, comes first in `sma`. click_diff (signed click-count
+        # evidence) feeds the psychometric curve; both are None (and simply not fed to the panel)
+        # for a NoResponse/premature trial, matching add_trial()'s own gating.
+        response_time_s = (visited[outcome_state][-1][0] - visited['WheelDotPeriod'][-1][0]
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
 
+        # The turn's rotary sign for the movement raster: a right turn (response 'R') is the
+        # negative crossing on this rig (REWARDED_EVENT['R'] = left_event).
+        turn_sign = None if response is None else (-1 if response == 'R' else 1)
         bench_plots.add_trial(side, VAR_RESPONSE_THRESHOLD_DEG if response is not None else 0.0,
-                               VAR_RESPONSE_THRESHOLD_DEG, outcome,
+                               VAR_RESPONSE_THRESHOLD_DEG, outcome, turn_sign=turn_sign,
                                lick_times_abs=lick_times_abs, reward_time_abs=reward_time_abs,
                                trial_type=trial_type, p_right_target=p_right_target, e_right=hu_e[0], e_left=hu_e[1],
                                response_time_s=response_time_s, click_diff=click_diff,
-                               iti_s=iti_this_trial, stim_duration_s=stim_duration_this_trial)
+                               iti_s=iti_this_trial, stim_duration_s=stim_duration_this_trial,
+                               click_times_l=trial_clicks['left_times'],
+                               click_times_r=trial_clicks['right_times'],
+                               click_stop_s=click_stop_s)
 
     except Exception as err:
         print("Trial {0} FAILED: {1}".format(trial, err), flush=True)
@@ -1166,7 +1366,7 @@ while True:
         raise
 
 # SESSION_END_REASON is only registered for the four deliberate, explicitly-detected end
-# conditions above (cap/no-init/consecutive-aborts/subchance/max-trials) -- a Stop/Kill/crash
+# conditions above (cap/no-init/consecutive-aborts/consecutive-no-responses/subchance/max-trials) -- a Stop/Kill/crash
 # mid-trial break leaves session_end_reason as None and registers nothing, same "absence signals
 # an abnormal/early end" convention already established by full_protocol_lookback_test.py/Stage 1/2.
 if session_end_reason is not None:
@@ -1178,7 +1378,15 @@ print("Session ending: {0}".format(session_end_reason or 'Stop/Kill/crash (see l
 
 accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
                 if main_trial_correct else 0.0)
-abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0
+abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
+premature_rate = (total_premature / float(total_attempts)) if total_attempts else 0.0
+runner.register('PREMATURE_RATE', round(premature_rate, 4))
+# The qualifying gate counts MAIN trials only since 2026-12-22 (per instruction): premature main
+# trials over main attempts, no warm-up or correction trials -- as Stage 4's PREMATURE_RATE_MAIN.
+# PREMATURE_RATE (all attempts) is still logged and still drives the abort-flash switch-on rule.
+premature_rate_main = (main_premature / float(main_attempts)) if main_attempts else 0.0
+runner.register('PREMATURE_RATE_MAIN', round(premature_rate_main, 4))
+runner.register('MAIN_ATTEMPTS', main_attempts)
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
 click_fit = choice_regression.fit_choice_regression(choice_trials)
@@ -1190,7 +1398,7 @@ if click_fit:
     runner.register('WIN_STAY_WEIGHT', round(click_fit['b_win'], 4))
     runner.register('CLICK_WEIGHT_N', click_fit['n'])
 runner.register('CLICK_CRITERION_MET', click_criterion_met)
-this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, abort_rate,
+this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, premature_rate_main,
                                                            click_criterion_met)
 runner.register('STAGE3_QUALIFYING', this_session_gates_met)
 new_progress, progress_events, advance_ready, check_speakers = stage3_scaffold.end_session(
@@ -1200,6 +1408,8 @@ runner.register('FADE_STEP_NEXT', new_progress['fade_step'])
 runner.register('STAGE3_ADVANCE_READY', advance_ready)
 if check_speakers:
     runner.register('STAGE3_FLAG_CHECK_SPEAKERS', True)
+if any(e.startswith('WARNING') for e in progress_events):   # low click z at the last step
+    runner.register('STAGE3_LOW_Z_WARNING', True)
 
 if _click_attenuation_remaining > 0 and session_trial_count >= VAR_TRIAL_COUNT_ADVANCE:
     state.set('click_attenuation_sessions_remaining', _click_attenuation_remaining - 1)
@@ -1210,11 +1420,36 @@ if quiescence_unlocked:
     state.set('quiescence_consecutive_failures', quiescence_obj.consecutive_failures)
 
 state.set('hu_debias_history', debiaser.history())
+# Abort flash for the next session (2026-12-21): on after a listening session with >= 30% premature;
+# never switched off automatically. Applied to the saved value; an override still beats it.
+_flash_next, _flash_reason = subject_overrides.next_abort_flash(ABORT_FLASH_SAVED, click_criterion_met,
+                                                                premature_rate)
+runner.register('ABORT_FLASH_NEXT', _flash_next)
+runner.register('ABORT_FLASH_REASON', _flash_reason)
+state.set('abort_flash_on', _flash_next)
+if _flash_next != ABORT_FLASH_SAVED:
+    print("Abort flash: switched ON from the next session (click criterion met, premature rate "
+          "{0:.0%} >= 30%)".format(premature_rate), flush=True)
+if RIGHT_TURN_DEG is not None:
+    # right turns = responded choices of 'R' (the R-click answer is the turn that moves the dot right)
+    _n_resp = len(choice_trials)
+    _n_right = sum(1 for c in choice_trials if c['choice'] == 'R')
+    _next_right = subject_overrides.next_right_turn_threshold(
+        RIGHT_TURN_DEG, _n_resp, _n_right, VAR_RESPONSE_THRESHOLD_DEG)
+    runner.register('RIGHT_TURN_FRACTION', round(_n_right / float(_n_resp), 4) if _n_resp else None)
+    runner.register('RIGHT_TURN_GOOD_SESSION',
+                    subject_overrides.is_good_right_turn_session(_n_resp, _n_right))
+    runner.register('RIGHT_TURN_THRESHOLD_NEXT_DEG', _next_right)
+    state.set('right_turn_threshold_deg', _next_right)
+    print("{0}: {1} of {2} choices were right turns -> right-turn threshold next session "
+          "{3:.1f}deg".format(VAR_SUBJECT_ID, _n_right, _n_resp, _next_right), flush=True)
+state.set('in_trial_threshold_deg', VAR_CUE_ABORT_THRESHOLD_DEG)   # the 12.5deg minimum (2026-12-23)
 state.save()
 
-print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, abort_rate={3:.1%}, "
-      "qualifying={4}".format(session_trial_count, correction_trial_count, accuracy_aos, abort_rate,
-                              this_session_gates_met), flush=True)
+print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, premature rate={3:.1%} "
+      "on main trials ({6:.1%} on all attempts; wheel aborts {4:.1%}), qualifying={5}".format(
+          session_trial_count, correction_trial_count, accuracy_aos, premature_rate_main, abort_rate,
+          this_session_gates_met, premature_rate), flush=True)
 if click_fit:
     print("Click weight {0:.2f} (z {1:.1f}), previous-choice weight {2:.2f}, win-stay weight {3:.2f} "
           "over {4} trials -- click criterion {5}".format(
@@ -1229,7 +1464,7 @@ print("Next session: fade step {0} (correction trials p={1:.1f}, click tail unti
     stage3_scaffold.tail_mode(new_progress['fade_step']).replace('_', ' '),
     '' if new_progress['asym_step'] is None else ', asymmetric threshold step {0}'.format(
         new_progress['asym_step'])), flush=True)
-print("ADVANCE-READY ({0} consecutive qualifying sessions at the last step): {1}".format(
+print("ADVANCE-READY ({0} consecutive qualifying session(s) at the last step): {1}".format(
     stage3_scaffold.ADVANCE_SESSIONS_AT_LAST_STEP, "yes" if advance_ready else "no"), flush=True)
 if check_speakers:
     print("FLAG: click criterion never met in {0} Stage 3 sessions -- check speaker lateralisation "

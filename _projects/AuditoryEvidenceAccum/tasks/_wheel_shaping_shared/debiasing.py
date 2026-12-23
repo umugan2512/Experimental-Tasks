@@ -1,7 +1,7 @@
 # !/usr/bin/python3
 # -*- coding: utf-8 -*-
 """
-Side debiasing for Stages 3-5: Hu et al. (2009)'s rule (2026-11-11 spec B2), replacing the old
+Side debiasing for Stages 3-4: Hu et al. (2009)'s rule (2026-11-11 spec B2), replacing the old
 "after an error, re-present the same side with probability 0.80" (next_side_after_error()).
 
 Why the old rule went: it does penalise a fixed side bias (an always-right agent earned 29%), but an
@@ -19,7 +19,9 @@ this module deliberately doesn't import -- the real project doesn't depend on Te
 An exact tie f_R == p_R draws 50/50 (trial_scheduler's fix: both are 0.5 before any history exists,
 which would otherwise push every session's first trial to the right with probability 0.75).
 
-Only trials with a genuine L/R response are recorded. The abort re-offer (same side again after an
+Only trials with a genuine L/R response are recorded -- except in Stage 3, which since 2026-12-17
+also records a response timeout as an error on its side (stage3_scaffold.debiaser_entry()); Stage 4
+still records responses only. The abort re-offer (same side again after an
 abort) is not debiasing and stays in the stage scripts; Stage 3's temporary correction trials are a
 separate mechanism layered on top (stage3_scaffold.py) and are not recorded here as current trials.
 The history persists across sessions (state key 'hu_debias_history'), same pattern as

@@ -1,0 +1,25 @@
+AUDIT 20261218-140235
+[PASS] reward only after the dot is painted  --  560 trials ok
+[PASS] dot never frozen before its trial  --  ok
+[PASS] dot visible on every painted trial  --  ok
+[PASS] Bpod machine running >= 99% of the session, excluding handovers  --  100.0% (raw 98.8%); between-machine gaps median 49ms, max 352ms
+[PASS] WHEEL_POS has no gap > 100ms  --  0 gaps; longest 0.05s at t=2405.8s; 87 rows/s
+[PASS] WHEEL_POS rows in time order  --  0 out of order
+[PASS] no wheel samples lost (module-clock gap < 100ms, never backward)  --  longest 50.9ms, 0 backward step(s), 209179 samples
+[PASS] wheel module timestamps advance (no run of one time while moving)  --  0 sample(s) with a frozen timestamp
+[PASS] wheel module->PC clock map stable (detrended p95-p5 < 5ms)  --  0.53ms around a +20.3ppm drift, 1 stream epoch(s)
+[PASS] no CSV-wide silence > 0.5s  --  longest 0.08s after 14:18:25.685728
+[PASS] host->Bpod clock fit residual SD < 2ms (outliers <= 5%)  --  0.29ms (max 0.69ms) over 560 trials, drift -12.9ppm
+[PASS] camera frame gap < 150ms  --  max 64ms, 28.8fps realized
+[PASS] dot painted within 40ms of DotOn (p95)  --  p95 1.9ms (median 1.0ms, n=225)
+[PASS] dot frozen within 30ms of the outcome (p95)  --  p95 1.4ms (median 0.5ms, n=88)
+[PASS] no render-loop frame > 100ms  --  max 44.0ms (median 13.0ms, n=319)
+[PASS] between-machine gap < 150ms  --  max 73.4ms (median 36.0ms, n=318)
+[PASS] cue->choice machine gap < 150ms (Stage 3-5)  --  max 6.6ms (median 3.0ms, n=241)
+[INFO] rotary reader pauses (host side, no data loss if the check above passes)  --  max 27ms, median 8ms; > 50ms on 0 trial(s)
+[PASS] dot offset painted within 50ms of its drawn J2 delay  --  measured - drawn: max 33.1ms, median 16.4ms; measured J2 rewarded 0.31-0.62s (n=62), unrewarded 0.33-0.62s (n=79)
+[INFO] longest garbage collection per trial (holds every thread)  --  max 1.1ms, median 0.3ms
+[PASS] rotary '#' marker logged on every trial that reached the response state  --  0/225 missing
+[PASS] no crash in the task (SESSION_ERROR / stderr traceback)  --  none
+[INFO] Bpod->PC SoftCode numbers  --  1=DotOnRequest,2=OutcomeFreeze,3=Error,4=AbortFlash
+[FAIL] no warnings/errors logged  --  stdout;2026-12-18 14:03:03.882957;;;|WARNING: calibrated amplitude for R 8000Hz @ 70.0dB SPL is 1.0419 (>1.0) -- clipping to 1.0 to avoid wa

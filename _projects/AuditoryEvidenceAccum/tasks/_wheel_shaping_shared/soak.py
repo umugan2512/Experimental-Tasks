@@ -11,15 +11,34 @@ Mouse profile (env vars, all optional):
   SOAK_P_REPEAT   P(repeat its last turn) -- a perseverating mouse
   SOAK_P_NOMOVE   P(no turn in the choice window), default 0.15
   SOAK_P_EARLY    P(turn before the dot), default 0.05
-  SOAK_P_CUE_ABORT P(turn during the cue/delay, Stages 3-5 abort), default 0.03
+  SOAK_P_EARLY_TURN P(the turn crosses inside a 150ms early-turn guard), default 0.05 -- no stage
+                    has that guard any more (Stage 3's was removed on 2026-12-16)
+  SOAK_TURN_LEAD_S  every turn starts this long before the dot (a slow 100deg/s turn that begins
+                    in DotOnsetDelay, crossing the response threshold 0.35s after it began);
+                    the stillness check (Stages 3 and 4) must catch it, so none of them is rewarded
+  SOAK_P_CUE_ABORT P(turn during the cue/jitter, Stages 3-4 abort), default 0.03
+  SOAK_P_CUE_ABORT_CORRECT P(such a turn goes toward the correct side); unset = always the
+                    positive threshold (as before)
+  SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
+  SOAK_IDEAL=1     an ideal listener: turns toward the side with more clicks inside the cue
+                    (N_CLICKS_CUE_L/R), ties at random (overrides SOAK_P_CORRECT/LEFT/REPEAT)
+The seed also seeds numpy's global generator (the stages draw sides and clicks from it), and
+SOAK_ASSERTS=1 is set for the stage: Stage 4 then asserts the played clicks' rates match the
+logged gamma (2026-12-23).
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
   SOAK_STATE_FILE  path: loaded at start, written by the stage's save(), so runs chain like days
+Subject: SOAK_SUBJECT (default 'SOAK') -- e.g. UM002 to exercise subject_overrides.py;
+  SOAK_FAKE_SOUND_CAL=1 pretends every (channel, frequency) has a sound-calibration fit
 """
 import csv, datetime, math, os, random, runpy, sys, tempfile, threading, time, types
 
 SCRIPT = os.path.abspath(sys.argv[1]); N_TRIALS = int(sys.argv[2])
-random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 7)
+SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 7
+random.seed(SEED)
+import numpy as _np
+_np.random.seed(SEED)   # 2026-12-23: the stages' sides/clicks/gammas come from np.random
+os.environ['SOAK_ASSERTS'] = '1'
 TICKS_PER_DEG = 512.0 / 180.0
 
 # ---- fake rotary firmware ----------------------------------------------------------------------
@@ -94,7 +113,8 @@ class StateMachine(object):
                             list(output_actions)))
 
 HW0 = time.time()
-STATS = {'outcomes': {}}
+STATS = {'outcomes': {}, 'machines': []}   # machines: one dict per run_state_machine call
+HIFI_CHANNEL = 'Serial2'   # hs.build_stop_trigger below
 
 class Bpod(object):
     Events = Events; OutputChannels = OutputChannels
@@ -104,10 +124,14 @@ class Bpod(object):
         BPOD[0] = self; self._uploaded = None
         started = pc()   # the preamble real pybpod writes, so build_training_log can read the CSV
         for k, v in (('PROTOCOL-NAME', os.path.splitext(os.path.basename(SCRIPT))[0]),
-                     ('SUBJECT-NAME', "['SOAK', 'x']"), ('SESSION-NAME', 'SOAK'),
+                     ('SUBJECT-NAME', "['%s', 'x']" % os.environ.get('SOAK_SUBJECT', 'SOAK')),
+                     ('SESSION-NAME', 'SOAK'),
                      ('SESSION-STARTED', started)):
             row('INFO', '', '', k, v)
-    def register_value(self, k, v, flush=True): row('VAL', '', '', k, v)
+    def register_value(self, k, v, flush=True):
+        if k == 'TRIAL_SIDE': CUR_SIDE[0] = v   # for SOAK_P_CUE_ABORT_CORRECT
+        if k in ('N_CLICKS_CUE_L', 'N_CLICKS_CUE_R'): CUR_CUE_CLICKS[k[-1]] = int(v)   # SOAK_IDEAL
+        row('VAL', '', '', k, v)
     def send_state_machine(self, sma): self._uploaded = sma; time.sleep(0.004)
     def softcode_handler_function(self, code): pass
     def loop_handler(self): pass
@@ -124,18 +148,21 @@ class Bpod(object):
         start_hw = time.time() - HW0
         t0 = time.time(); T = lambda: time.time() - t0
         names = [s[0] for s in sma.states]; by = {s[0]: s for s in sma.states}
-        visits = {}; events = {}
+        MACHINE[0] = by   # mouse_plan looks ahead (SOAK_TURN_LEAD_S: the dot's time from CuePeriod)
+        visits = {}; events = {}; hifi_stops = []
         cur = names[0]
         while cur != 'exit':
             name, timer, conds, outs = by[cur]
             s_start = T(); visits[name] = [s_start, None]
             for ch, val in outs:
-                if str(ch).startswith('Serial'):      # rotary relay: Z, '#', 101
+                if str(ch) == HIFI_CHANNEL:           # HiFi relay (STOP): counted per machine
+                    hifi_stops.append(name)
+                elif str(ch).startswith('Serial'):    # rotary relay: Z, '#', 101
                     SER.pos_ticks = 0; SER.emit(b'E', bytes([1]), bytes([101]))
                 elif ch == 'SoftCode':
                     row('SOFTCODE', '', '', str(val), ''); self.softcode_handler_function(val)
             nxt = None
-            plan = mouse_plan(name, conds)
+            plan = mouse_plan(name, conds, timer)
             while nxt is None:
                 self.loop_handler()
                 line = self.stdin.readline() if self.stdin is not None else None
@@ -165,6 +192,9 @@ class Bpod(object):
                 row('STATE', 'nan', 'nan', n, 'nan')
         last = [n for n in names if n in visits][-2:] if len(visits) > 1 else list(visits)
         STATS['outcomes'][tuple(last)] = STATS['outcomes'].get(tuple(last), 0) + 1
+        STATS['machines'].append({'first': names[0], 'visited': [n for n in names if n in visits],
+                                  'hifi_stops': hifi_stops,
+                                  'durations': {n: visits[n][1] - visits[n][0] for n in visits}})
         self.session.current_trial = FakeTrial(states, events, start_hw)
         return True
 BPOD = [None]
@@ -173,9 +203,13 @@ PC_NAMES = {}   # filled once bpod_trial_helpers is importable (code -> renamed 
 def _turn(sign, deg, dur):
     """mouse turns the wheel by deg over dur seconds (changes the streamed position)."""
     def go():
+        # incremental (from wherever the wheel is), so a zero mid-turn behaves as on the real
+        # encoder: later samples continue from the new origin
         n = 20
+        done = 0
         for k in range(1, n + 1):
-            SER.pos_ticks = int(sign * deg * TICKS_PER_DEG * k / n); time.sleep(dur / n)
+            step = int(sign * deg * TICKS_PER_DEG * k / n) - done
+            SER.pos_ticks += step; done += step; time.sleep(dur / n)
     threading.Thread(target=go, daemon=True).start()
 
 def _ev_sign(ev):
@@ -185,43 +219,116 @@ def _ev_sign(ev):
     except (IndexError, ValueError):
         return 1
 
-def mouse_plan(state, conds):
+MACHINE = [None]
+
+
+def _start_lead_turn(start_in_s):
+    TURN.clear()
+    TURN.update(pending=True, start=time.time() + max(0.0, start_in_s), sign=None, started=False,
+                deg=40, dur=0.4, cross=0.35, lead=True)
+    def f(t):
+        if time.time() >= TURN['start'] and not TURN['started']:
+            TURN['sign'] = random.choice((-1, 1)); TURN['started'] = True
+            LAST_SIDE[0] = TURN['sign']; _turn(TURN['sign'], TURN['deg'], TURN['dur'])
+        return None   # movement only: the fake's abort events aren't position-driven
+    return f
+
+
+def mouse_plan(state, conds, timer=None):
     """Returns f(t_in_state) -> event name or None, and moves the wheel accordingly."""
     rot = [e for e in conds if str(e).startswith('RotaryEncoder')]
     if state == 'WaitQuiescence':
-        jig = random.uniform(0.0, 0.5)
+        # jiggles past the 4deg steady band at the start of the hold (a broken hold), unless
+        # SOAK_P_HOLD_STILL says this trial's hold is clean
+        still = random.random() < float(os.environ.get('SOAK_P_HOLD_STILL', '0'))
+        jig = 0.0 if still else random.uniform(0.0, 0.5)
         def f(t):
             if t < jig and int(t * 50) % 2 == 0: SER.pos_ticks = random.choice((-16, 16))
             elif t < jig: SER.pos_ticks = 0
             return None
         return f
     if state == 'DotOn' and rot and random.random() < float(os.environ.get('SOAK_P_EARLY', '0.05')):
-        _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0] if t > 0.002 else None
-    if state in ('WheelPeriod', 'WheelDotPeriod') and rot:
+        # fires on the loop's first pass: a later pass comes after the PC's PC_DotShown answer (the
+        # fake loop's sleep is ~15ms on Windows), so `t > 0.002` never fired before 2026-12-16
+        _turn(random.choice((-1, 1)), 8, 0.01); return lambda t: rot[0]
+    if state in ('WheelPeriod', 'WheelDotPeriod', 'WheelResponse') and rot:
         # [left, right] by the sign of each event's threshold: conds order puts the REWARDED one
-        # first in Stages 3-5, and the asymmetric threshold uses different events per side
+        # first in Stages 3-4, and the asymmetric threshold uses different events per side.
+        # Stage 3 since 2026-12-16: WheelDotPeriod is a 150ms guard (both crossings -> EarlyTurn)
+        # and WheelResponse the rest of the window, so one turn is planned at WheelDotPeriod and
+        # carried into WheelResponse (TURN). SOAK_P_EARLY_TURN: P(the turn crosses inside the guard).
         lr = sorted(rot[:2], key=_ev_sign)
-        if random.random() < float(os.environ.get('SOAK_P_NOMOVE', '0.15')): return lambda t: None
-        delay = random.uniform(0.02, 0.8)
-        _pl = os.environ.get('SOAK_P_LEFT')   # biased mouse: P(turn toward the negative/left threshold)
-        _pr = os.environ.get('SOAK_P_REPEAT') # perseverating mouse: P(same side as its last turn)
-        _pc = os.environ.get('SOAK_P_CORRECT') # listening mouse: P(turn to the side that leads to Reward)
-        _good = [e for e in rot[:2] if conds.get(e) == 'Reward']
-        if _pc and len(_good) == 1:
-            ev = _good[0] if random.random() < float(_pc) else [e for e in rot[:2] if e != _good[0]][0]
-        elif _pr and LAST_SIDE[0] is not None and random.random() < float(_pr):
-            ev = lr[0] if LAST_SIDE[0] < 0 else lr[1]   # same SIDE as last time, whatever the event
+        guard = all(conds.get(e) == 'EarlyTurn' for e in rot[:2])
+
+        def choose_sign():
+            _pl = os.environ.get('SOAK_P_LEFT')   # biased mouse: P(turn toward the negative/left threshold)
+            _pr = os.environ.get('SOAK_P_REPEAT') # perseverating mouse: P(same side as its last turn)
+            _pc = os.environ.get('SOAK_P_CORRECT') # listening mouse: P(turn to the side that leads to Reward)
+            _good = [e for e in rot[:2] if conds.get(e) == 'Reward']
+            if os.environ.get('SOAK_IDEAL') == '1' and len(_good) == 1 and CUR_SIDE[0] in ('L', 'R'):
+                n_l, n_r = CUR_CUE_CLICKS.get('L', 0), CUR_CUE_CLICKS.get('R', 0)
+                pick = 'R' if n_r > n_l else 'L' if n_l > n_r else random.choice('LR')
+                ev = _good[0] if pick == CUR_SIDE[0] else [e for e in rot[:2] if e != _good[0]][0]
+            elif _pc and len(_good) == 1:
+                ev = _good[0] if random.random() < float(_pc) else [e for e in rot[:2] if e != _good[0]][0]
+            elif _pr and LAST_SIDE[0] is not None and random.random() < float(_pr):
+                ev = lr[0] if LAST_SIDE[0] < 0 else lr[1]   # same SIDE as last time, whatever the event
+            else:
+                ev = (lr[0] if random.random() < float(_pl) else lr[1]) if _pl else random.choice(lr)
+            return -1 if ev == lr[0] else 1
+
+        if state == 'WheelResponse' or (TURN.get('lead') and TURN.get('pending')):
+            if not TURN.get('pending'):
+                return lambda t: None
         else:
-            ev = (lr[0] if random.random() < float(_pl) else lr[1]) if _pl else random.choice(lr)
-        sign = -1 if ev == lr[0] else 1
-        LAST_SIDE[0] = sign
-        fired = [False]
+            TURN.clear()
+            if random.random() < float(os.environ.get('SOAK_P_NOMOVE', '0.15')): return lambda t: None
+            if not guard:
+                delay = random.uniform(0.02, 0.8)
+            elif random.random() < float(os.environ.get('SOAK_P_EARLY_TURN', '0.05')):
+                delay = random.uniform(0.0, 0.08)    # crosses (delay + 0.05) inside the 150ms guard
+            else:
+                delay = random.uniform(0.2, 0.8)
+            TURN.update(pending=True, start=time.time() + delay, sign=None, started=False,
+                        deg=12, dur=0.05, cross=0.05)
+        if TURN['sign'] is None and not guard:   # chosen where the Reward transition is visible
+            TURN['sign'] = choose_sign()
+
         def f(t):
-            if t >= delay and not fired[0]:
-                fired[0] = True; _turn(sign, 12, 0.05)
-            return ev if fired[0] and t >= delay + 0.05 else None
+            now = time.time()
+            if now >= TURN['start'] and not TURN['started']:
+                if TURN['sign'] is None:
+                    TURN['sign'] = choose_sign()
+                TURN['started'] = True; LAST_SIDE[0] = TURN['sign']
+                _turn(TURN['sign'], TURN['deg'], TURN['dur'])
+            if TURN['started'] and now >= TURN['start'] + TURN['cross']:
+                TURN['pending'] = False
+                return lr[0] if TURN['sign'] < 0 else lr[1]
+            return None
         return f
-    if state in ('CuePeriod', 'DelayPeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+    if state in ('CuePeriod', 'DotOnsetDelay') and os.environ.get('SOAK_TURN_LEAD_S'):
+        # the dot comes ~FAKE_DOT_LAG_S after DotOnsetDelay ends (choice-machine start + paint).
+        # Scheduled from CuePeriod (2026-12-18), so a lead longer than the jitter still starts the
+        # turn exactly `lead` before the dot (from DotOnsetDelay it was clamped to the jitter: a
+        # 0.05s jitter gave a ~35ms lead, not 70ms); DotOnsetDelay keeps a turn already planned.
+        lead = float(os.environ['SOAK_TURN_LEAD_S'])
+        by = MACHINE[0] or {}
+        if state == 'CuePeriod' and 'DotOnsetDelay' in by:
+            return _start_lead_turn((timer or 0.0) + by['DotOnsetDelay'][1] + FAKE_DOT_LAG_S - lead)
+        if state == 'DotOnsetDelay' and TURN.get('lead') and TURN.get('pending') and not TURN.get('started'):
+            return _start_lead_turn(TURN['start'] - time.time())
+        if state == 'DotOnsetDelay' and not (TURN.get('lead') and TURN.get('pending')):
+            return _start_lead_turn((timer or 0.0) + FAKE_DOT_LAG_S - lead)
+        return lambda t: None
+    if state in ('CuePeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+        _pca = os.environ.get('SOAK_P_CUE_ABORT_CORRECT')
+        if _pca and CUR_SIDE[0] in ('L', 'R'):
+            # a controlled early turn: toward the correct side (R clicks -> the negative threshold,
+            # as the stages' rewarded event) with probability _pca
+            neg, pos = sorted(rot[:2], key=_ev_sign)
+            good, bad = (neg, pos) if CUR_SIDE[0] == 'R' else (pos, neg)
+            ev = good if random.random() < float(_pca) else bad
+            return lambda t: ev if t > 0.05 else None
         return lambda t: rot[-1] if t > 0.05 else None
     if state in ('Reward', 'Consumption') :
         return lambda t: 'Port1In' if random.random() < 0.002 else None
@@ -230,7 +337,7 @@ def mouse_plan(state, conds):
 proto = types.ModuleType('pybpodapi.protocol'); proto.Bpod = Bpod; proto.StateMachine = StateMachine
 sys.modules['pybpodapi'] = types.ModuleType('pybpodapi'); sys.modules['pybpodapi.protocol'] = proto
 class _Conf(object):
-    PYBPOD_SUBJECTS = ["['SOAK', 'x']"]
+    PYBPOD_SUBJECTS = ["['%s', 'x']" % os.environ.get('SOAK_SUBJECT', 'SOAK')]
     def __iadd__(self, o): return self
     def __getattr__(self, n): return None
 cm = types.ModuleType('confapp'); cm.conf = _Conf(); sys.modules['confapp'] = cm
@@ -273,9 +380,10 @@ class FakeDot(object):
     def clear(self): DOT['visible'] = False
     def pump(self): time.sleep(0.004)                 # ~ a real repaint
     def get_screen_width_px(self): return 2048
-    def set_deg_to_px_gain(self, g): pass
+    def set_deg_to_px_gain(self, g): DOT['gains'] = (g, g)
+    def set_deg_to_px_gains(self, neg, pos): DOT['gains'] = (neg, pos)
     def set_position_deg(self, p): DOT['visible'] = True
-    def flash_white(self, s): pass
+    def flash_white(self, s): DOT['flashes'] = DOT.get('flashes', 0) + 1
     def close(self): pass
 import dot_display
 if os.environ.get('SOAK_REAL_DOT') != '1':
@@ -284,6 +392,10 @@ else:
     print('SOAK: using the REAL dot display (rig stimulus screen)', flush=True)
 import camera_recorder
 LAST_SIDE = [None]
+CUR_SIDE = [None]   # the running trial's TRIAL_SIDE (the clicks' side)
+CUR_CUE_CLICKS = {}  # the running trial's N_CLICKS_CUE_L/R ('L'/'R' -> count), for SOAK_IDEAL
+FAKE_DOT_LAG_S = 0.023   # measured on this fake: DotOnsetDelay end -> dot painted
+TURN = {}   # the planned turn, carried from WheelDotPeriod (guard) into WheelResponse
 class FakeCam(object):
     max_read_ms = 0.0; max_write_ms = 0.0; backend = 'FAKE'
     start_time_s = 0.0; output_path = 'session_video.avi'; fps = 30.0
@@ -361,6 +473,13 @@ hs.connect_hifi = lambda b, usb_port=None, sampling_rate=None: FakeHifi(sampling
 hs.build_stop_trigger = lambda b: (2, 'Serial2')
 hs.build_play_trigger = lambda b, sound_index=0: (1, 'Serial2')
 hs.compute_calibrated_amplitudes = lambda *a: (1.0, 1.0); sys.modules['hifi_setup'] = hs
+if os.environ.get('SOAK_FAKE_SOUND_CAL') == '1':   # every (channel, frequency) has a fit
+    _sc = types.ModuleType('sound_calibration')
+    class _FakeSoundCalibration(object):
+        def get_amplitude_for_spl(self, channel, frequency_hz, target_spl_db): return 0.5
+    _sc.SoundCalibration = _FakeSoundCalibration
+    _sc.get_calibrated_amplitude = lambda *a, **k: 0.5
+    sys.modules['sound_calibration'] = _sc
 import numpy as _np
 gs = types.ModuleType('pybpod_hifi_module.utils.generate_sound')
 gs.pure_tone = lambda dur, freq, sr, *a, **k: _np.zeros(max(1, int(round(dur * sr))))
@@ -390,5 +509,8 @@ fails = audit_session.print_report(SESS)
 print('struct exported:', os.path.exists(os.path.join(SESS, 'SOAK_struct.json')))
 evs = set(r[5] for r in ROWS if r[0] == 'EVENT' and len(r) > 5)
 print('PC event names in CSV:', sorted(e for e in evs if e.startswith('PC_') or e.startswith('SoftCode')))
+with open(os.path.join(SESS, 'soak_machines.json'), 'w') as _f:   # per-machine states/HiFi STOPs
+    json.dump(STATS['machines'], _f)
+print('DOT gains (neg, pos):', DOT.get('gains'), ' white flashes:', DOT.get('flashes', 0))
 print('SOAK_FOLDER', SESS)
 if FAKE_STATE: print('SAVED recent_directions:', ''.join(FAKE_STATE[-1].d.get('recent_directions') or []))

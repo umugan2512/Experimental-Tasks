@@ -37,7 +37,7 @@ needed), all embedded in ONE window (no separate popups)**:
   full panel set is taller than most screens). Fed incrementally: each new trial found in the
   parsed CSV since the last poll has its `add_trial()` arguments reconstructed from the raw STATE/
   EVENT/VAL rows (`classify_trial()` for outcome/side, direct VAL lookups for threshold/gain/ITI/
-  trial_type/response_time/click counts). `p_right_target` (Stage 3-5's debiasing target) is the
+  trial_type/response_time/click counts). `p_right_target` (Stage 3-4's debiasing target) is the
   P_RIGHT_TARGET VAL since the Hu debiaser (2026-11-11). Older sessions never logged it; their
   repeat-after-error target (p=0.80, a deterministic function of the previous trial's own logged
   outcome/side) is replayed trial-by-trial instead.
@@ -214,14 +214,6 @@ _DASHBOARD_PROTOCOL_INFO = {
                          'aborted': 'Abort'},
         'crossed_outcomes': {'rewarded', 'incorrect'},
     },
-    'stage5_resume_staircases': {
-        'stage': 5,
-        'anchor_key': 'SM_SEND_TIME',
-        'threshold_key': 'RESPONSE_THRESHOLD_DEG',
-        'outcome_map': {'rewarded': 'Reward', 'incorrect': 'NoReward', 'no_movement': 'NoResponse',
-                         'aborted': 'Abort'},
-        'crossed_outcomes': {'rewarded', 'incorrect'},
-    },
 }
 
 _OUTCOME_STATE_NAME = {
@@ -230,7 +222,6 @@ _OUTCOME_STATE_NAME = {
                                     'withheld': ('NoRewardL', 'NoRewardR')},
     'stage3_tone_side_association': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
     'stage4_clicks_direction': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
-    'stage5_resume_staircases': {'rewarded': 'Reward', 'incorrect': 'ErrorConsumption'},
 }
 
 _USER_SETTINGS_TEMPLATE = """SETTINGS_PRIORITY = 0
@@ -453,7 +444,7 @@ def discover_all_tasks():
     """ Every task script this project has under tasks/<name>/<name>.py -- for the New Setup
     dialog's Task dropdown (discover_stage_configs() only lists tasks an existing Setup already
     uses, not the raw set of available scripts, since a new Setup needs to be able to pick one that
-    isn't in use anywhere yet, e.g. stage5_resume_staircases before its first Setup exists). """
+    isn't in use anywhere yet). """
     results = []
     for path in sorted(glob.glob(os.path.join(_TASKS_DIR, '*', '*.py'))):
         name = os.path.splitext(os.path.basename(path))[0]
@@ -850,6 +841,34 @@ def _val_str(trial, key, session_vals=None):
     return v
 
 
+def _crossing_sign(trial, config):
+    """ -1/+1: the rotary sign of the response-threshold crossing that started the trial's
+    Reward/ErrorConsumption state (Stage 3/4: config's left_event = the negative threshold), None
+    when no outcome crossing was found. """
+    for name in tuple(config.get('rewarded_states', ())) + tuple(config.get('incorrect_states', ())):
+        occ = trial['states'].get(name)
+        if occ is None or occ[0] is None or occ[0] != occ[0]:
+            continue
+        for event, sign in ((config.get('left_event'), -1), (config.get('right_event'), 1)):
+            if any(abs(t - occ[0]) < 1e-3 for t in trial['events'].get(event, [])):
+                return sign
+    return None
+
+
+def _click_times(v):
+    """ A CLICK_TIMES_L/R VAL ('0.0123,0.0456,...', '' for no clicks) as a list of floats. The
+    parser may already have turned a single-click value into a float. """
+    if isinstance(v, (int, float)):
+        return [float(v)]
+    out = []
+    for part in str(v).split(','):
+        try:
+            out.append(float(part))
+        except ValueError:
+            pass
+    return out
+
+
 # The pre-2026-11-11 repeat-after-error probability, only to replay old sessions' side target.
 _OLD_DEBIAS_REPEAT_PROB = 0.80
 
@@ -906,24 +925,24 @@ class PlotFeeder(object):
             session_status['p_corr'] = _num('P_CORR')
             session_status['tail_mode'] = session_vals.get('CLICK_TAIL_MODE')
             session_status['asym_step'] = session_vals.get('ASYM_STEP')
+        if info['stage'] == 4:   # 2026-12-22: the session's click mode (checklist row)
+            session_status['two_sided_on'] = str(session_vals.get('TWO_SIDED_ON')) == 'True'
+            _step = _num('GAMMA_MIX_STEP')   # 2026-12-23
+            session_status['gamma_mix_step'] = int(_step) if _step is not None else None
         # Stage 4 only -- CLICK_LEVEL_ATTENUATED is a per-trial VAL, logged as the string
         # 'True'/'False' (see session_csv_parser's own str-vs-float VAL convention).
         click_attenuated = (first_trial_vals.get('CLICK_LEVEL_ATTENUATED')
                             or session_vals.get('CLICK_LEVEL_ATTENUATED'))   # trial 1's pre-RUN VALs
         if click_attenuated is not None:
             session_status['click_attenuated'] = str(click_attenuated) == 'True'
-        # Stage 5 only -- STAIRCASE_ACTIVE is per-trial, STAIRCASE_ACTIVE_THIS_SESSION is the
-        # session-level fallback (see stage5_resume_staircases.py's own two registrations).
-        staircase_active = (first_trial_vals.get('STAIRCASE_ACTIVE')
-                             or session_vals.get('STAIRCASE_ACTIVE_THIS_SESSION'))
-        if staircase_active is not None:
-            session_status['staircase_active'] = staircase_active
         self.plots = wheel_shaping_plots.WheelShapingPlots(
             info['stage'], VAR_THRESHOLD_FINAL_DEG, prev_session_values=prev_session_values,
             session_status=session_status, embed=True)
         self._n_fed = 0
         self._replay_prev_outcome = None
         self._replay_prev_side = None
+        self._last_cue_onset = None   # CUE_ONSET_TIME, logged with the cue machine's trial
+        self._last_threshold_deg = None
 
     def feed_new_trials(self, trials, session_ended=False):
         """ Feeds every trial whose rows are complete, in order, exactly once. A poll can land while
@@ -942,23 +961,42 @@ class PlotFeeder(object):
                 n_ready = i + 1
             else:
                 break
-        for trial in trials[self._n_fed:n_ready]:
-            kwargs = self._reconstruct_kwargs(trial)
+        # Stage 3/4: each attempt's side, type, clicks, debiaser values... are written before its
+        # first machine, so the parser files them under the PREVIOUS machine's 'vals'; read them
+        # per attempt instead (session_csv_parser.attempt_vals(), 2026-12-17).
+        attempts = (session_csv_parser.attempt_vals(trials, self.session_vals)
+                    if self.info['stage'] in (3, 4, 5) else [None] * len(trials))
+        for trial, attempt in zip(trials[self._n_fed:n_ready], attempts[self._n_fed:n_ready]):
+            kwargs = self._reconstruct_kwargs(trial, attempt)
             if kwargs is not None:
                 self.plots.add_trial(**kwargs)
         self._n_fed = max(self._n_fed, n_ready)
 
-    def _reconstruct_kwargs(self, trial):
+    def _reconstruct_kwargs(self, trial, attempt=None):
+        """ attempt: Stage 3/4's per-attempt VALs (session_csv_parser.attempt_vals()); None for
+        Stage 1/2, which read everything from the trial's own vals as before. """
         info = self.info
         config = session_csv_parser.PROTOCOL_CONFIG[self.protocol_name]
+        if _val_float(trial, 'CUE_ONSET_TIME') is not None:
+            self._last_cue_onset = _val_float(trial, 'CUE_ONSET_TIME')
         outcome_raw, event_side, _reward_duration, _consumed = session_csv_parser.classify_trial(
             trial, config)
-        side = _val_str(trial, 'TRIAL_SIDE', self.session_vals) or event_side or 'R'
+        # `av` is the trial for every per-attempt VAL: the attempt's values in Stage 3/4.
+        av = trial if attempt is None else {'vals': attempt}
+        side = _val_str(av, 'TRIAL_SIDE', self.session_vals) or event_side or 'R'
         outcome = info['outcome_map'].get(outcome_raw)
         if outcome is None:
             return None   # 'unknown' -- no recognizable outcome states visited, nothing to plot
 
-        threshold_deg = _val_float(trial, info['threshold_key'], self.session_vals)
+        # A trial without its own value (the session's last one: Stage 3-4's per-trial VALs are
+        # registered before the next TRIAL row) keeps the last one seen, not the session's first --
+        # Stage 4's threshold staircases within a session since 2026-12-04.
+        threshold_deg = av['vals'].get(info['threshold_key'])
+        threshold_deg = (_val_float(av, info['threshold_key']) if threshold_deg is not None
+                         else self._last_threshold_deg)
+        if threshold_deg is None:
+            threshold_deg = _val_float(av, info['threshold_key'], self.session_vals)
+        self._last_threshold_deg = threshold_deg
         magnitude_deg = (threshold_deg or 0.0) if outcome_raw in info['crossed_outcomes'] else 0.0
         anchor = _trial_anchor(trial, info, self.session_vals)
 
@@ -990,19 +1028,38 @@ class PlotFeeder(object):
             if iti_state is not None and iti_state[2] is not None:
                 kwargs['iti_s'] = iti_state[2]
         else:   # stage 3/4
-            trial_type = _val_str(trial, 'TRIAL_TYPE', self.session_vals)
+            trial_type = _val_str(av, 'TRIAL_TYPE', self.session_vals)
             kwargs['trial_type'] = trial_type
-            in_trial_threshold = _val_float(trial, 'CUE_ABORT_THRESHOLD_DEG', self.session_vals)
+            in_trial_threshold = _val_float(av, 'CUE_ABORT_THRESHOLD_DEG', self.session_vals)
             if in_trial_threshold is not None:
                 kwargs['in_trial_threshold_deg'] = in_trial_threshold
-            kwargs['quiescence_s'] = _val_float(trial, 'QUIESCENCE_SCALE_S')
-            kwargs['e_right'] = _val_float(trial, 'E_RIGHT')   # Hu debiaser, fresh draws only
-            kwargs['e_left'] = _val_float(trial, 'E_LEFT')
+            kwargs['quiescence_s'] = _val_float(av, 'QUIESCENCE_SCALE_S')
+            kwargs['e_right'] = _val_float(av, 'E_RIGHT')   # Hu debiaser, fresh draws only
+            kwargs['e_left'] = _val_float(av, 'E_LEFT')
+            gamma = _val_float(av, 'GAMMA')   # Stage 4 since 2026-12-22 (signed since 12-23)
+            if gamma is not None:
+                kwargs['gamma'] = abs(gamma)
+            # The turn that ended the trial, as a rotary sign (the crossing's own threshold sign):
+            # the movement raster plots it where the wheel went, not at the click side.
+            turn_sign = _crossing_sign(trial, config)
+            if turn_sign is not None:
+                kwargs['turn_sign'] = turn_sign
+            click_l = _val_str(av, 'CLICK_TIMES_L')   # comma-joined seconds, '' for none
+            click_r = _val_str(av, 'CLICK_TIMES_R')
+            if click_l is not None and click_r is not None:
+                kwargs['click_times_l'] = _click_times(click_l)
+                kwargs['click_times_r'] = _click_times(click_r)
+                # Stage 3 logs when the clicks stopped; Stage 4: the abort or the crossing
+                stop = _val_float(trial, 'CLICK_STOP_S')
+                end_t = _val_float(trial, 'ABORT') or _val_float(trial, 'THRESHOLD_CROSSING_TIME')
+                if stop is None and end_t is not None and self._last_cue_onset is not None:
+                    stop = end_t - self._last_cue_onset
+                kwargs['click_stop_s'] = stop
 
             if trial_type in ('repeat', 'correction'):   # the side was fixed, not drawn
                 p_right_target = 1.0 if side == 'R' else 0.0
-            elif _val_float(trial, 'P_RIGHT_TARGET', self.session_vals) is not None:
-                p_right_target = _val_float(trial, 'P_RIGHT_TARGET', self.session_vals)
+            elif _val_float(av, 'P_RIGHT_TARGET', self.session_vals) is not None:
+                p_right_target = _val_float(av, 'P_RIGHT_TARGET', self.session_vals)
             elif info['stage'] == 3:   # Stage 3 before 2026-11-11: the side was the block's/day's
                 p_right_target = 1.0 if side == 'R' else 0.0
             elif self._replay_prev_outcome == 'incorrect':   # sessions before the Hu debiaser
@@ -1017,9 +1074,15 @@ class PlotFeeder(object):
                 state = trial['states'].get(outcome_state_name)
                 if state is not None and state[0] is not None:
                     kwargs['response_time_s'] = state[0]
-                cue = _val_float(trial, 'N_CLICKS_CUE_L') is not None   # Stage 3's click tail
-                n_l = _val_float(trial, 'N_CLICKS_CUE_L' if cue else 'N_CLICKS_L', self.session_vals)
-                n_r = _val_float(trial, 'N_CLICKS_CUE_R' if cue else 'N_CLICKS_R', self.session_vals)
+                    # Stage 3 (as its task, 2026-12-16): from the dot onset (WheelDotPeriod's start),
+                    # not from DotOn, the handshake before it. Stage 4 unchanged.
+                    dot_state = trial['states'].get('WheelDotPeriod')
+                    if (self.protocol_name == 'stage3_tone_side_association' and dot_state is not None
+                            and dot_state[0] is not None and dot_state[0] == dot_state[0]):
+                        kwargs['response_time_s'] = state[0] - dot_state[0]
+                cue = _val_float(av, 'N_CLICKS_CUE_L') is not None   # Stage 3's click tail
+                n_l = _val_float(av, 'N_CLICKS_CUE_L' if cue else 'N_CLICKS_L', self.session_vals)
+                n_r = _val_float(av, 'N_CLICKS_CUE_R' if cue else 'N_CLICKS_R', self.session_vals)
                 if n_l is not None and n_r is not None:
                     kwargs['click_diff'] = n_r - n_l
                 self._replay_prev_outcome = 'correct' if outcome_raw == 'rewarded' else 'incorrect'
@@ -1199,11 +1262,20 @@ def save_manual_fields(subject, session_started, weight_g, weight_after_g, hand_
     ws, table_start_row = build_training_log._get_or_create_subject_sheet(wb, subject)
     col_map = build_training_log._scan_existing_column_labels(ws, table_start_row)
 
+    # A changed baseline is a NEW baseline from this session on: the header cell changes (rows
+    # created later take it) and so does this session's own Baseline (g). Earlier rows keep the
+    # baseline they were saved with, so their Weight % doesn't move.
+    old_baseline = build_training_log._baseline_number(ws[build_training_log._BASELINE_WEIGHT_COL_LETTER
+                                                       + str(build_training_log._BASELINE_WEIGHT_ROW)].value)
+    new_baseline = build_training_log._baseline_number(header_fields[3])
+    baseline_changed = new_baseline is not None and new_baseline != old_baseline
     _write_header_fields(ws, header_fields)
 
     row = find_row_for_session(ws, table_start_row, col_map, session_started)
     found = row is not None
     if found:
+        if baseline_changed:
+            ws.cell(row=row, column=col_map['baseline_weight_g'], value=new_baseline)
         if weight_g is not None:
             ws.cell(row=row, column=col_map['weight_g'], value=weight_g)
         if weight_after_g is not None:
@@ -1224,7 +1296,7 @@ def load_header_fields(subject):
     if sheet_name not in wb.sheetnames:
         return ['', '', '', '']
     ws = wb[sheet_name]
-    return [ws.cell(row=2 + i, column=2).value or '' for i in range(4)]
+    return [str(ws.cell(row=2 + i, column=2).value or '') for i in range(4)]
 
 
 # --- camera snippet: reads CameraRecorder's own live-frame JPEG export, never the growing video
@@ -1506,6 +1578,10 @@ class SessionRunnerWindow(QWidget):
         self._stop_timer = QTimer(self)
         self._stop_timer.timeout.connect(self._on_stop_check)
 
+        self._clock_timer = QTimer(self)
+        self._clock_timer.timeout.connect(self._update_session_clock)
+        self._clock_timer.start(1000)
+
     # --- UI ------------------------------------------------------------------------------------
 
     def _build_ui(self):
@@ -1701,6 +1777,9 @@ class SessionRunnerWindow(QWidget):
         # (see _prefill_baseline_weight()) -- leaving it untouched round-trips as a no-op, only
         # typing a new value actually changes it.
         self.baseline_weight_input = QLineEdit()
+        self.baseline_weight_input.setToolTip(
+            'Type a new value and Save to make it the baseline from this session on. Earlier '
+            "sessions keep their own baseline (the training log's Baseline (g) column).")
         weight_form.addRow('Baseline weight (g):', self.baseline_weight_input)
         self.weight_before_input = QDoubleSpinBox()
         self.weight_before_input.setRange(0, 100)
@@ -1755,7 +1834,15 @@ class SessionRunnerWindow(QWidget):
         self.plots_container_layout.addWidget(self.plots_placeholder_label)
         self.plots_container.setLayout(self.plots_container_layout)
         self.plots_scroll.setWidget(self.plots_container)
-        main_row.addWidget(self.plots_scroll, stretch=1)
+        # Elapsed / time left / water consumed, above the plots (outside their scroll area, so it
+        # stays in view). Ticks every second (_update_session_clock); the CSV poll refreshes the rest.
+        self.session_clock_label = QLabel('')
+        self.session_clock_label.setStyleSheet('font-size: 15px; font-weight: bold; padding: 4px;')
+        self._reset_session_clock()
+        plots_column = QVBoxLayout()
+        plots_column.addWidget(self.session_clock_label, stretch=0)
+        plots_column.addWidget(self.plots_scroll, stretch=1)
+        main_row.addLayout(plots_column, stretch=1)
 
         outer.addLayout(main_row, stretch=1)
         self.setLayout(outer)
@@ -2164,6 +2251,7 @@ class SessionRunnerWindow(QWidget):
         self._feeder = None
         self.session_data_label.setText(csv_path)
         self.summary_label.setText('Watching -- waiting for trial data...')
+        self._reset_session_clock()
 
         # Reset the camera/wheel/outcome panels immediately -- otherwise the PREVIOUS session's
         # own stale frame/plot would stay visible until the newly watched session's own first
@@ -2233,6 +2321,7 @@ class SessionRunnerWindow(QWidget):
             self._current_subject = summary['subject']
             self._current_session_started = summary['session_started']
 
+        self._read_session_clock(info, session_vals, summary)
         self._redraw_wheel_plot(real, protocol_name, session_vals)
 
         if protocol_name in _DASHBOARD_PROTOCOL_INFO and real:
@@ -2243,6 +2332,55 @@ class SessionRunnerWindow(QWidget):
                 self._feeder.feed_new_trials(real, session_ended=('SESSION-ENDED' in info))
             except Exception:
                 print(traceback.format_exc(), flush=True)
+
+    # --- session clock -------------------------------------------------------------------------
+
+    def _reset_session_clock(self):
+        self._clock_start = None    # epoch seconds
+        self._clock_cap_s = None
+        self._clock_end = None      # epoch seconds, once SESSION-ENDED is in
+        self._clock_water = None    # (consumed uL, delivered uL)
+        self._update_session_clock()
+
+    def _read_session_clock(self, info, session_vals, summary):
+        """ Start and cap: the task's SESSION_START_TIME / SESSION_CAP_S (host_clock, the same
+        clock its cap check uses). Sessions from before those VALs fall back to SESSION-STARTED,
+        with no cap known. """
+        start = _val_float({'vals': {}}, 'SESSION_START_TIME', session_vals)
+        if start is None:
+            started_dt = session_csv_parser.parse_datetime(info.get('SESSION-STARTED'))
+            start = (time.mktime(started_dt.timetuple()) + started_dt.microsecond / 1e6
+                     if started_dt is not None else None)
+        self._clock_start = start
+        self._clock_cap_s = _val_float({'vals': {}}, 'SESSION_CAP_S', session_vals)
+        ended_dt = session_csv_parser.parse_datetime(info.get('SESSION-ENDED'))
+        self._clock_end = (time.mktime(ended_dt.timetuple()) + ended_dt.microsecond / 1e6
+                           if ended_dt is not None else None)
+        if summary is not None and summary.get('consumed_volume_ul') is not None:
+            self._clock_water = (summary['consumed_volume_ul'], summary.get('delivered_volume_ul'))
+        self._update_session_clock()
+
+    def _update_session_clock(self):
+        if self._clock_start is None:
+            self.session_clock_label.setText('Elapsed --:--  |  Left --:--  |  Water consumed -- uL')
+            return
+        fmt = lambda sec: '{0:d}:{1:02d}'.format(int(sec) // 60, int(sec) % 60)
+        elapsed = max(0.0, (self._clock_end or time.time()) - self._clock_start)
+        parts = ['Elapsed {0}'.format(fmt(elapsed))]
+        if self._clock_cap_s is not None:
+            parts.append('Left {0} (cap {1:g} min)'.format(
+                fmt(max(0.0, self._clock_cap_s - elapsed)), self._clock_cap_s / 60.0))
+        else:
+            parts.append('Left ? (no cap logged)')
+        if self._clock_water is not None:
+            consumed, delivered = self._clock_water
+            parts.append('Water consumed {0:.0f} uL'.format(consumed)
+                         + (' of {0:.0f} delivered'.format(delivered) if delivered is not None else ''))
+        else:
+            parts.append('Water consumed -- uL')
+        if self._clock_end is not None:
+            parts.append('ENDED')
+        self.session_clock_label.setText('  |  '.join(parts))
 
     def _reset_wheel_axes(self):
         """ Clears the wheel panel and creates its persistent artists: the trace (one Line2D), the
@@ -2290,6 +2428,12 @@ class SessionRunnerWindow(QWidget):
             widget = old.widget()
             if widget is not None:
                 widget.setParent(None)
+        fig = getattr(canvas, 'figure', None)
+        if fig is not None:
+            # The scroll area is widgetResizable, so without a minimum the canvas shrank to the
+            # window's height and squeezed every panel (the checklist rows ran into each other).
+            # Keep the figure's own height and scroll instead.
+            canvas.setMinimumHeight(int(fig.get_figheight() * fig.dpi))
         self.plots_container_layout.addWidget(canvas)
 
     # --- camera --------------------------------------------------------------------------------
@@ -2339,6 +2483,21 @@ class SessionRunnerWindow(QWidget):
         # _build_ui(); _write_header_fields() never overwrites an existing value with blank, so
         # this never touches those cells. Baseline weight is the only one this form can change.
         header_fields = ['', '', '', self.baseline_weight_input.text().strip()]
+        old_baseline = build_training_log._baseline_number(load_header_fields(subject)[3])
+        new_baseline = build_training_log._baseline_number(header_fields[3])
+        if header_fields[3] and new_baseline is None:
+            QMessageBox.warning(self, 'Baseline weight', "'{0}' isn't a number.".format(
+                header_fields[3]))
+            return
+        if new_baseline is not None and new_baseline != old_baseline:
+            if QMessageBox.question(
+                    self, 'New baseline weight',
+                    'Make {0:g} g the baseline for {1} from this session on?\n\nEarlier sessions '
+                    'keep their baseline ({2}), so their Weight % stays the same.'.format(
+                        new_baseline, subject,
+                        '{0:g} g'.format(old_baseline) if old_baseline is not None else 'none set'),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
         try:
             found = save_manual_fields(
                 subject, session_started,
