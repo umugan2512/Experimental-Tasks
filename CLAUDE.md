@@ -851,6 +851,19 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     still parse.
   - The click raster shades each stage's own cue (`staircase.STAGE4_CUE_S` = 0.5s for Stage 4); it
     showed 0.35s for Stage 4.
+- **Stage 4 gamma mix made safe (the user's `stage4_gamma_mix_for_claude_code.md`, 2026-12-23;
+  `STAGE4_RULES='2026-12-23'`, `STAGE3_RULES='2026-12-23'`)** -- details in `parameter_progression.md`:
+  - Graded mix (per instruction): `staircase.STAGE4_GAMMA_MIX_STEPS` 0.60/0.25/0.15 -> 0.50/0.30/0.20
+    -> 1/3 each (gamma 1/0.8/0.65), +1 step per session with >= 70% of >= 20 gamma-0.65 main trials
+    (and >= 100 main trials); state key `gamma_mix_step`; done needs the uniform step.
+  - `GAMMA` is signed (+ = right); `STAGE4_GAMMA_LEVELS`/`STAGE4_GAMMA_MIX` per session; per-gamma
+    `MAIN_TRIALS_/ACCURACY_/PREMATURE_RATE_/MEDIAN_RT_GAMMA_g` and `ACC_GAMMA1` at the end.
+  - The > 70% gate and the sub-chance stop use gamma-1 main trials; the click-weight fit uses the
+    cue's click difference (`choice_regression` `stim_key`, optional, so Stage 3 is unchanged).
+  - Training log: "Gamma levels tested" (|gamma| with attempts); `Accuracy (gamma=1.0)` skips gamma < 1.
+  - Stage 3's in-trial abort limit is also >= 12.5deg (per instruction).
+  - Soak: `SOAK_IDEAL=1` (ideal listener), the seed seeds numpy too, `SOAK_ASSERTS=1` makes Stage 4
+    assert played = logged gamma. Same-seed soaks still diverge (the fake mouse runs on wall time).
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,

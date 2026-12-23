@@ -9,7 +9,8 @@ Aim: the click-side association -- the first moment clicks and direction both ap
 Since 2026-12-18 (STAGE4_RULES): hold -> 0.5s Poisson clicks at gamma=+-1.0 (all clicks on the
 CLICK side, i.e. click_train_v2's 'AOS' grid entry; clicks only during the cue; since 2026-12-22
 two-sided clicks at gamma 1 / 0.8 / 0.65 on main trials once the hold has been reached with good fidelity,
-see TWO_SIDED_ON below) -> dot jitter
+see TWO_SIDED_ON below; since 2026-12-23 the mix starts weighted toward gamma 1 and steps to one third
+each, GAMMA_MIX_STEP -- the gamma mix planned for Stage 5 now starts here) -> dot jitter
 U(0.05, 0.25)s (no cue-to-go delay any more) -> dot, 0.55-0.75s after sound onset -> turn AWAY FROM
 the click side for reward (ITI 1.5s), toward it for no reward
 (error ITI 7.0s, no LED/screen flash -- the same error conditions as Stage 3 since 2026-12-04) --
@@ -49,8 +50,10 @@ premature trials, or
 sub-chance accuracy across 3 consecutive 20-trial blocks (SS3.2) -- SESSION_END_REASON records
 which. Stage 4 is done after ONE session meeting staircase.stage4_gates_met() (since
 2026-12-04; it was three in a row): the click-weight criterion of choice_regression.py, >70% correct
-at gamma=+-1.0, premature rate <20% on main trials, >=100 main trials, response threshold at 90% and hold at 0.55s;
-since 2026-12-22 the session must also have run with two-sided clicks.
+at gamma=+-1.0 (gamma-1 main trials only since 2026-12-23, B1; the sub-chance stop likewise, B3),
+premature rate <20% on main trials, >=100 main trials, response threshold at 90% and hold at 0.55s;
+since 2026-12-22 the session must also have run with two-sided clicks, since 2026-12-23 at the
+uniform mix. The click-weight fit uses the cue's click difference since 2026-12-23 (B4).
 It is the last built stage.
 
 Tag H (day-5 triage) and Tag J (non-learner checklist: per-rig speaker SPL calibration, ear

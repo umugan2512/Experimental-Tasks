@@ -198,11 +198,13 @@ from 0.6 to 0.4; a saved step past 2 is clamped to 2.
 ## Stage 4: two-sided clicks (since 2026-12-22, per instruction)
 
 "Clicks from both sides ... relatively simple high gamma values ... after hold to initiate has been
-reached with good fidelity." `STAGE4_RULES='2026-12-22'`.
+reached with good fidelity." `STAGE4_RULES='2026-12-22'`. Since 2026-12-23 (`STAGE4_RULES='2026-12-23'`,
+the user's `stage4_gamma_mix_for_claude_code.md`) the mix is graded and the gate uses gamma 1 (below).
+The gamma mix planned for Stage 5 now starts here, in Stage 4.
 
 | Within-session | Across-session |
 |---|---|
-| Off: every trial gamma 1, built exactly as before. On: **main trials draw gamma 1 / 0.8 / 0.65, one third each** (`staircase.STAGE4_TWO_SIDED_GAMMA_MIX`, `draw_stage4_gamma()`); warm-up trials stay gamma 1. Gamma = (rR − rL)/(rR + rL) at 20 Hz total (gamma 0.8: 18 vs 2 Hz, level `G80`, added to `click_train_v2` outside `DIFFICULTY_ORDER`; gamma 0.65: `G65`). **Honest trains**: a two-sided train is redrawn until its correct side has at least 2 more clicks inside the 0.5s cue (`STAGE4_HONEST_MARGIN`; ~1% of draws at 0.8, ~5% at 0.65), `N_REDRAWS`. The next main trial's gamma is drawn before its clicks are built in the ITI (trap D1); a prepared train with the wrong gamma (the warm-up's end) is rebuilt in `WaitQuiescence` (`AUDIO_GAMMA_MISMATCH`). VALs `GAMMA` per trial; `TWO_SIDED_ON`, `GAMMA_MIX` per session; `ACCURACY_GAMMA_100/80/65` at the end. The gate's accuracy (> 70%) is over all main trials. | Saved per animal as `two_sided_clicks_on`. Switched on for the NEXT session after a session with >= 100 attempts drawn at the 0.55s hold and >= 80% of them held without a break (`staircase.next_two_sided()`; `HOLD_TRIALS_AT_FINAL`, `HOLD_CLEAN_FRACTION_AT_FINAL`, `TWO_SIDED_NEXT`, `TWO_SIDED_REASON`). Never switched off. **Stage 4 is done only after a qualifying session with two-sided clicks.** |
+| Off: every trial gamma 1, built exactly as before. On: **main trials draw gamma 1 / 0.8 / 0.65 from the session's mix step** (`staircase.STAGE4_GAMMA_MIX_STEPS`, `draw_stage4_gamma()`: 0.60/0.25/0.15, then 0.50/0.30/0.20, then one third each); warm-up trials stay gamma 1. Gamma = (rR − rL)/(rR + rL) at 20 Hz total (gamma 0.8: 18 vs 2 Hz, level `G80`, added to `click_train_v2` outside `DIFFICULTY_ORDER`; gamma 0.65: `G65`). **Honest trains**: a two-sided train is redrawn until its correct side has at least 2 more clicks inside the 0.5s cue (`STAGE4_HONEST_MARGIN`; ~1% of draws at 0.8, ~5% at 0.65), `N_REDRAWS`. The next main trial's gamma is drawn before its clicks are built in the ITI (trap D1); a prepared train with the wrong gamma (the warm-up's end) is rebuilt in `WaitQuiescence` (`AUDIO_GAMMA_MISMATCH`). VALs `GAMMA` per trial (signed, + = right, since 2026-12-23); `TWO_SIDED_ON`, `STAGE4_GAMMA_LEVELS`, `STAGE4_GAMMA_MIX`, `GAMMA_MIX_STEP` per session; at the end, per level g = 100/80/65: `MAIN_TRIALS_GAMMA_g`, `ACCURACY_GAMMA_g`, `PREMATURE_RATE_GAMMA_g`, `MEDIAN_RT_GAMMA_g`, plus `ACC_GAMMA1`. **The gate's accuracy (> 70%) and the sub-chance stop use gamma-1 main trials only** (since 2026-12-23, B1/B3; all main trials 12-22). The Hu debiaser records every error (no level is below 0.65). In soak runs (`SOAK_ASSERTS=1`) the task asserts the played train's rates are the logged gamma's. The training log's "Gamma levels tested" column lists the |gamma| each session played (1 for every session before two-sided clicks). | Saved per animal as `two_sided_clicks_on`. Switched on for the NEXT session after a session with >= 100 attempts drawn at the 0.55s hold and >= 80% of them held without a break (`staircase.next_two_sided()`; `HOLD_TRIALS_AT_FINAL`, `HOLD_CLEAN_FRACTION_AT_FINAL`, `TWO_SIDED_NEXT`, `TWO_SIDED_REASON`). Never switched off. **Mix step** (since 2026-12-23, per instruction: easier gammas weighted higher, uniform as the criterion is met): saved per animal as `gamma_mix_step` (0 when two-sided clicks start); +1 for the next session after a session with >= 100 responded main trials and >= 20 responded gamma-0.65 main trials, >= 70% of them correct (`staircase.next_gamma_mix_step()`; `GAMMA_MIX_STEP_NEXT`, `GAMMA_MIX_STEP_REASON`). Never back. **Stage 4 is done only after a qualifying session with two-sided clicks at the uniform step.** |
 
 ## Stage 4: in-trial abort limit (since 2026-12-22, per instruction)
 
@@ -220,7 +222,10 @@ reached with good fidelity." `STAGE4_RULES='2026-12-22'`.
 session end on main responded trials (history from every responded trial), ridge-penalised so a
 never-wrong animal gets a finite weight. Met if b_click > 0, z ≥ 3 and b_click > max(|b_prev|,
 |b_win|). VALs `CLICK_WEIGHT`, `CLICK_WEIGHT_Z`, `PREV_CHOICE_WEIGHT`, `WIN_STAY_WEIGHT`,
-`CLICK_WEIGHT_N`, `CLICK_CRITERION_MET`. Stage 4 advances on > 70% correct, premature rate on main trials
+`CLICK_WEIGHT_N`, `CLICK_CRITERION_MET`. S = the click side (±1) in Stage 3; in Stage 4 since
+2026-12-23 (B4) the cue's right-minus-left click count scaled to unit SD over the fitted trials
+(`fit_choice_regression(..., stim_key='click_diff')`), so harder gammas count as weaker evidence.
+Stage 4 advances on > 70% correct at gamma 1, premature rate on main trials
 < 20% (`PREMATURE_RATE_MAIN`, since 2026-12-18; all-attempts `PREMATURE_RATE` is logged separately)
 **and** the criterion, plus both staircases at their finals, in one session.
 
@@ -344,7 +349,9 @@ hand-helped trials); its first session after that starts the debiaser from an em
 - **Trial-start hold:** the wheel must be still before the sound starts; breaking it only restarts
   the timer, no penalty. Each trial's hold is drawn between 0.727x and 1.273x a scale value, so a
   0.55s scale gives 0.40–0.70s (IBL).
-- **Cue hold:** the wheel must stay within 10° from sound onset until the dot (Stage 4: the limit
+- **Cue hold:** the wheel must stay within the in-trial abort limit from sound onset until the dot:
+  at least 12.5° in Stages 3 and 4 (Stage 4 since 2026-12-22, Stage 3 since 2026-12-23, per
+  instruction; 10° before; Stage 4: the limit
   rises when the early turns are controlled, see "Stage 4: in-trial abort limit" below). Breaking it
   is premature: the trial ends, 7s, then an ordinary draw (no same-side repeat since 2026-12-22).
 
@@ -392,8 +399,9 @@ Rules for every stage from 3 on:
 - **Honest trains:** redraw a train until the clicks played in the cue favour the correct side by
   at least 2 (under 2% of trials at these gammas). Log `N_REDRAWS`.
 - **After an abort** the next trial is an ordinary draw (no re-offer since 2026-12-22).
-- Stage 4 already plays two-sided clicks at 0.5s (gamma 1 / 0.8 / 0.65, one third each, honest
-  trains, the gamma fixed before the clicks are built), so Stage 5 starts from that mix.
+- Stage 4 already plays two-sided clicks at 0.5s (gamma 1 / 0.8 / 0.65, graded from easy-weighted
+  to one third each, honest trains, the gamma fixed before the clicks are built), so Stage 5 starts
+  from the uniform mix.
 - **Per trial:** `GAMMA`, `STIM_DURATION_S`, `N_CLICKS_CUE_L/R`, `N_REDRAWS`.
 - **Prerequisite (trap D1 in `stage4_and_later_bugs.md`):** the next trial's clicks are built
   during the previous ITI from the side alone (`next_trial_audio`). Each trial's cue length and
