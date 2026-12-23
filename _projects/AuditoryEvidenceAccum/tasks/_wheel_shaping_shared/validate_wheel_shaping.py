@@ -3299,7 +3299,7 @@ checks44['stage4_wiring'] = all(k in _s4_44 for k in (
     "runner.register('GAMMA', gamma if side == 'R' else -gamma)", "runner.register('N_REDRAWS', n_redraws)",
     "my_bpod.register_value('STAGE4_GAMMA_LEVELS'", "my_bpod.register_value('STAGE4_GAMMA_MIX'",
     "TWO_SIDED_ON = bool(state.get('two_sided_clicks_on'))",
-    "this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON)",
+    "this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON\n",
     "state.set('two_sided_clicks_on', two_sided_next)",
     "state.set('in_trial_threshold_deg', cue_abort_next_deg)",
     "runner.register('ABORT_DIRECTION_CORRECT', bool(correct))",
@@ -3326,6 +3326,109 @@ checks44['cue_shading'] = _cue44 == {3: 0.35, 4: 0.5}
 print("  click raster shades the stage's own cue: {0}: {1}".format(_cue44, checks44['cue_shading']))
 section44_pass = all(checks44.values())
 print("Section 44 result: {0}".format("PASS" if section44_pass else "FAIL -- see checks above"))
+
+# ==================================================================================================
+
+print()
+print("=" * 100)
+print("Section 45: Stage 4 gamma mix made safe -- graded mix, gamma-1 gate, click-difference fit, "
+      "per-gamma summary, gamma levels in the log, Stage 3 12.5deg abort limit (2026-12-23)")
+print("=" * 100)
+checks45 = {}
+import choice_regression as _cr45
+# graded mix: each step's draws follow its weights; off uses no RNG
+_r45 = np.random.RandomState(45)
+_mix_ok = True
+for _st45 in range(staircase.STAGE4_GAMMA_MIX_LAST_STEP + 1):
+    _d45 = [staircase.draw_stage4_gamma(True, _r45, _st45) for _ in range(12000)]
+    for _g45, _p45 in staircase.stage4_gamma_mix(_st45):
+        _mix_ok = _mix_ok and abs(_d45.count(_g45) / 12000.0 - _p45) < 0.02
+_st_before = _r45.get_state()[1].copy()
+_off45 = [staircase.draw_stage4_gamma(False, _r45, 0) for _ in range(50)]
+checks45['graded_mix'] = bool(
+    _mix_ok and set(_off45) == {1.0} and (_r45.get_state()[1] == _st_before).all()
+    and staircase.STAGE4_GAMMA_MIX_STEPS[0] == ((1.0, 0.60), (0.8, 0.25), (0.65, 0.15))
+    and staircase.STAGE4_GAMMA_MIX_STEPS[-1] == staircase.STAGE4_TWO_SIDED_GAMMA_MIX
+    and all(abs(sum(p for _g, p in m) - 1.0) < 1e-9 for m in staircase.STAGE4_GAMMA_MIX_STEPS))
+print("  mix steps 0.60/0.25/0.15 -> 0.50/0.30/0.20 -> 1/3 each, draws match, off = gamma 1 with no "
+      "RNG use: {0}".format(checks45['graded_mix']))
+_ngm = staircase.next_gamma_mix_step
+checks45['mix_step_rule'] = (
+    _ngm(0, 100, 20, 14) == (1, 'stepped') and _ngm(0, 99, 20, 20) == (0, 'too_few_main')
+    and _ngm(0, 100, 19, 19) == (0, 'too_few_g65') and _ngm(1, 100, 20, 13) == (1, 'g65_accuracy_low')
+    and _ngm(1, 150, 30, 21) == (2, 'stepped') and _ngm(2, 200, 50, 0) == (2, 'at_uniform'))
+print("  mix step +1 after >= 70% of >= 20 gamma-0.65 trials (>= 100 main), never back: {0}".format(
+    checks45['mix_step_rule']))
+# click-weight fit: default (no stim_key) is the side +-1 exactly; click_diff fits evidence
+_rr = np.random.RandomState(7)
+_tr45 = []
+for _i in range(160):
+    _side = 'R' if _rr.rand() < 0.5 else 'L'
+    _g = [1.0, 0.8, 0.65][_rr.randint(3)]
+    _hi, _lo = _rr.poisson(10 * (1 + _g) / 2), _rr.poisson(10 * (1 - _g) / 2)
+    _dd = (_hi - _lo) if _side == 'R' else (_lo - _hi)
+    _ch = 'R' if _dd + _rr.randn() * 2 > 0 else 'L'
+    _tr45.append({'choice': _ch, 'stim': _side, 'rewarded': _ch == _side, 'fit': _rr.rand() < 0.9,
+                  'click_diff': _dd})
+_X45, _y45 = _cr45.build_design(_tr45)
+_fit_rows = [t for t in _tr45 if t['fit']]
+_hist45 = []
+_prev = 'R'
+for _i in range(160):
+    _ch = _prev if _rr.rand() < 0.85 else ('L' if _prev == 'R' else 'R')
+    _prev = _ch
+    _sd = 'R' if _rr.rand() < 0.5 else 'L'
+    _hist45.append({'choice': _ch, 'stim': _sd, 'rewarded': _ch == _sd, 'fit': True,
+                    'click_diff': int(_rr.randint(-10, 11))})
+_fe = _cr45.fit_choice_regression(_tr45, stim_key='click_diff')
+_Xk, _ = _cr45.build_design(_tr45, stim_key='click_diff')
+checks45['click_diff_fit'] = bool(
+    list(_X45[:, 1]) == [1.0 if t['stim'] == 'R' else -1.0 for t in _fit_rows]
+    and abs(np.std(_Xk[:, 1]) - 1.0) < 1e-9
+    and _fe['criterion_met']
+    and not _cr45.fit_choice_regression(_hist45, stim_key='click_diff')['criterion_met'])
+print("  fit: default S = side +-1 (Stage 3 unchanged); stim_key S = click diff at unit SD; an evidence "
+      "follower meets it, a history follower doesn't: {0}".format(checks45['click_diff_fit']))
+# Stage 4 / Stage 3 wiring
+_s4_45, _s3_45 = stage_source(4), stage_source(3)
+checks45['stage4_wiring'] = all(k in _s4_45 for k in (
+    "STAGE4_RULES = '2026-12-23'",
+    'recent = main_correct_gamma1[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]',
+    'accuracy_aos = (sum(main_correct_gamma1) / float(len(main_correct_gamma1))',
+    "runner.register('ACC_GAMMA1'",
+    "choice_regression.fit_choice_regression(choice_trials, stim_key='click_diff')",
+    "'click_diff': n_cue_r - n_cue_l",
+    'GAMMA_MIX_STEP == staircase.STAGE4_GAMMA_MIX_LAST_STEP',
+    "state.set('gamma_mix_step', gamma_mix_next)",
+    "'MAIN_TRIALS_GAMMA_{0}'", "'PREMATURE_RATE_GAMMA_{0}'", "'MEDIAN_RT_GAMMA_{0}'",
+    "os.environ.get('SOAK_ASSERTS') == '1'"))
+print("  Stage 4: gate/stop on gamma 1, click-difference fit, graded mix, per-gamma VALs, soak asserts: "
+      "{0}".format(checks45['stage4_wiring']))
+checks45['stage3_unchanged_fit_and_limit'] = bool(
+    'click_fit = choice_regression.fit_choice_regression(choice_trials)\n' in _s3_45
+    and 'stim_key' not in _s3_45
+    and 'VAR_CUE_ABORT_THRESHOLD_MIN_DEG = 12.5' in _s3_45
+    and 'VAR_CUE_ABORT_THRESHOLD_DEG = max(_saved_cue_abort_deg, VAR_CUE_ABORT_THRESHOLD_MIN_DEG)' in _s3_45
+    and "state.set('in_trial_threshold_deg', VAR_CUE_ABORT_THRESHOLD_DEG)" in _s3_45
+    and "STAGE3_RULES = '2026-12-23'" in _s3_45)
+print("  Stage 3: fit still on the side, abort limit >= 12.5deg: {0}".format(
+    checks45['stage3_unchanged_fit_and_limit']))
+# training log: gamma levels tested
+_fmt = build_training_log._format_gamma_counts
+_s4_sessions = sorted(_glob41.glob(os.path.join(_exp41, 'Stage4', 'setups', '*', 'sessions', '*',
+                                                    '[0-9]*-[0-9]*.csv')))
+_s4_sessions = [f for f in _s4_sessions if 'timestamps' not in f]
+_glt = (build_training_log.summarize_session(_s4_sessions[-1])['gamma_levels_tested']
+        if _s4_sessions else '1 (1)')
+checks45['log_gamma_levels'] = bool(
+    _fmt({1.0: 40, 0.8: 21, 0.65: 19}) == '1 (40), 0.8 (21), 0.65 (19)' and _fmt({}) is None
+    and str(_glt).startswith('1 (')
+    and build_training_log.STATE_KEY_COLUMNS.get('gamma_mix_step') == 'gamma_mix_step_next'
+    and any(k == 'gamma_levels_tested' for k, _l in build_training_log.COLUMNS))
+print("  training log 'Gamma levels tested' (last recorded Stage 4 session: {0}): {1}".format(
+    _glt, checks45['log_gamma_levels']))
+section45_pass = all(checks45.values())
+print("Section 45 result: {0}".format("PASS" if section45_pass else "FAIL -- see checks above"))
 
 # ==================================================================================================
 
@@ -3358,6 +3461,7 @@ overall_pass = (section1_pass and section2_pass and section3_pass and section4_p
                  section41_pass and
                  section42_pass and
                  section43_pass and
-                 section44_pass)
+                 section44_pass and
+                 section45_pass)
 print("OVERALL: {0}".format("ALL SECTIONS PASS" if overall_pass else "AT LEAST ONE SECTION FAILED"))
 print("=" * 100)
