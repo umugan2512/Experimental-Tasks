@@ -3295,7 +3295,8 @@ print("  abort limit +2.5deg after >= 80% of >= 20 early turns toward the correc
 # Stage 4 / Stage 3 source wiring
 _s4_44, _s3_44 = stage_source(4), stage_source(3)
 checks44['stage4_wiring'] = all(k in _s4_44 for k in (
-    "runner.register('GAMMA', gamma)", "runner.register('N_REDRAWS', n_redraws)",
+    "runner.register('GAMMA', gamma if side == 'R' else -gamma)", "runner.register('N_REDRAWS', n_redraws)",
+    "my_bpod.register_value('STAGE4_GAMMA_LEVELS'", "my_bpod.register_value('STAGE4_GAMMA_MIX'",
     "TWO_SIDED_ON = bool(state.get('two_sided_clicks_on'))",
     "this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON)",
     "state.set('two_sided_clicks_on', two_sided_next)",

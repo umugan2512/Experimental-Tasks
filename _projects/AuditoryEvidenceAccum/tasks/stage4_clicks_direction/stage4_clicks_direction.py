@@ -574,9 +574,11 @@ if CUE_ABORT_THRESHOLD_RAISED_FROM_DEG is not None:
     my_bpod.register_value('CUE_ABORT_THRESHOLD_RAISED_FROM_DEG', CUE_ABORT_THRESHOLD_RAISED_FROM_DEG)
     print("In-trial abort limit {0:.1f}deg (Stage 4 minimum; saved value was {1:.1f}deg)".format(
         VAR_CUE_ABORT_THRESHOLD_DEG, CUE_ABORT_THRESHOLD_RAISED_FROM_DEG), flush=True)
-if TWO_SIDED_ON:
-    my_bpod.register_value('GAMMA_MIX', ','.join('{0:g}:{1:g}'.format(g, p)
-                                                 for g, p in staircase.STAGE4_TWO_SIDED_GAMMA_MIX))
+# The gamma levels main trials can draw this session, and their weights (2026-12-23; one level,
+# gamma 1, while two-sided clicks are off). GAMMA (per trial) is signed: + = right.
+_mix_now = staircase.STAGE4_TWO_SIDED_GAMMA_MIX if TWO_SIDED_ON else ((1.0, 1.0),)
+my_bpod.register_value('STAGE4_GAMMA_LEVELS', ','.join('{0:g}'.format(g) for g, _p in _mix_now))
+my_bpod.register_value('STAGE4_GAMMA_MIX', ','.join('{0:g}:{1:g}'.format(g, p) for g, p in _mix_now))
 my_bpod.register_value('STIM_DURATION_FIXED_S', VAR_STIM_DURATION_S)
 if QUIESCENCE_STARTED_HERE:
     my_bpod.register_value('QUIESCENCE_STARTED_IN_STAGE4', True)
@@ -886,7 +888,7 @@ while True:
                     and abs(trial_clicks['nominal_r_right'] - _want[1]) < 1e-9), (
                 'played rates', trial_clicks['nominal_r_left'], trial_clicks['nominal_r_right'], gamma, side)
         runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
-        runner.register('GAMMA', gamma)
+        runner.register('GAMMA', gamma if side == 'R' else -gamma)   # signed, + = right (2026-12-23)
         if gamma < 1.0:
             runner.register('N_REDRAWS', n_redraws)
 
