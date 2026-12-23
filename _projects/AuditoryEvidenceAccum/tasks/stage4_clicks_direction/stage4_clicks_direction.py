@@ -245,7 +245,7 @@ VAR_STIM_DURATION_S = staircase.STAGE4_CUE_S   # 0.50s: Stage 4's own fixed cue 
                                       # one-sided click train plays during the cue only.
 # No cue-to-dot delay since 2026-12-18 (D1; it was U(0.1, 0.2)s, DelayPeriod): no stage before the
 # delay stage (Stage 6) waits between the cue and the dot other than the dot jitter below.
-STAGE4_RULES = '2026-12-22'           # registered per session; change it whenever a Stage 4 rule
+STAGE4_RULES = '2026-12-23'           # registered per session; change it whenever a Stage 4 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-18':
                                       # no delay, 0.5s cue, dot jitter U(0.05, 0.25)s, premature
                                       # turns as Stage 3, threshold only rises (to 0.90), hold
@@ -256,6 +256,11 @@ STAGE4_RULES = '2026-12-22'           # registered per session; change it whenev
                                       # the in-trial abort limit rises when early turns are controlled;
                                       # an early turn toward the correct side counts as a response
                                       # for the response-threshold staircase.
+                                      # '2026-12-23' (stage4_gamma_mix_for_claude_code.md): signed
+                                      # GAMMA; the > 70% gate and the sub-chance stop on gamma-1
+                                      # trials; the click-weight fit on the cue's click difference;
+                                      # a graded gamma mix (easy first, uniform once gamma 0.65 is
+                                      # >= 70%); per-gamma summary VALs.
 
 VAR_CUE_ABORT_THRESHOLD_DEG_PLACEHOLDER = 2.5 * VAR_STEADY_THRESHOLD_DEG   # 10deg -- PLACEHOLDER
                                       # only. Reused from full_protocol_lookback_test.py's own

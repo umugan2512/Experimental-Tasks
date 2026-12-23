@@ -3133,7 +3133,7 @@ checks43['stage4_timing'] = (
     and _re25.search(r'^VAR_DOT_ONSET_JITTER_MAX_S = 0\.25\b', _s4src43, _re25.M) is not None
     and 'dot_onset_delay_timer_s = max(0.0, dot_onset_jitter_s - VAR_DOT_PAINT_LAG_S)' in _s4src43
     and "Bpod.Events.Tup: 'DotOnsetDelay'" in _s4src43
-    and "STAGE4_RULES = '2026-12-22'" in _s4src43 and "'2026-12-18':" in _s4src43
+    and "STAGE4_RULES = '2026-12-23'" in _s4src43 and "'2026-12-18':" in _s4src43 and "'2026-12-22':" in _s4src43
     and "register_value('STAGE4_RULES', STAGE4_RULES)" in _s4src43
     and 'stage3_scaffold.debiaser_entry(trial_type, outcome_state, side, correct)' in _s4src43
     and 'step_up_s=staircase.STAGE4_QUIESCENCE_STEP_UP_S' in _s4src43)
