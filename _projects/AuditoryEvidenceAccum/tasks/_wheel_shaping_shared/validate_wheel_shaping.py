@@ -3211,7 +3211,8 @@ _wire43 = all(all(k in stage_source(_st) for k in (
     "state.set('abort_flash_on', _flash_next)",
     'punish_softcode=SOFTCODE_ABORT_FLASH if ABORT_FLASH_ON else None')) for _st in (3, 4))
 checks43['abort_flash_rule'] = checks43['abort_flash_rule'] and _wire43 and (
-    "STAGE3_RULES = '2026-12-22'" in stage_source(3) and "'2026-12-21':" in stage_source(3))
+    "STAGE3_RULES = '2026-12-23'" in stage_source(3) and "'2026-12-21':" in stage_source(3)
+    and "'2026-12-22':" in stage_source(3))
 print("  4c: abort flash switches on (listening, premature >= 0.30) and never off; override beats "
       "state; UM001 on, UM002 forced off, new animals off; wired in Stages 3 and 4: {0}".format(
           checks43['abort_flash_rule']))

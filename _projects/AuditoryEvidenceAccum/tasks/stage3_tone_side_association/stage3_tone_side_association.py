@@ -246,7 +246,7 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-22'           # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-23'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
                                       # no early-turn guard, white-screen flash on aborts.
                                       # '2026-12-18': a timeout costs the error ITI; session stops
@@ -255,6 +255,8 @@ STAGE3_RULES = '2026-12-22'           # registered per session; change it whenev
                                       # switched on per animal (subject_overrides.abort_flash_on).
                                       # '2026-12-22': no same-side repeat after an abort; the
                                       # qualifying premature rate counts main trials only.
+                                      # '2026-12-23': the in-trial abort limit is at least 12.5deg
+                                      # (as Stage 4; per instruction).
                                       # '2026-12-17': a response timeout counts in the Hu debiaser
                                       # as an error on its side
 
@@ -412,7 +414,13 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
 })
 
 VAR_RESPONSE_THRESHOLD_DEG = state.get('threshold_fraction') * VAR_THRESHOLD_FINAL_DEG
-VAR_CUE_ABORT_THRESHOLD_DEG = state.get('in_trial_threshold_deg')
+# In-trial abort limit: at least 12.5deg since 2026-12-23 (per instruction, as Stage 4 since
+# 2026-12-22); a saved 10deg placeholder is raised at start and saved at the end.
+VAR_CUE_ABORT_THRESHOLD_MIN_DEG = 12.5
+_saved_cue_abort_deg = state.get('in_trial_threshold_deg')
+VAR_CUE_ABORT_THRESHOLD_DEG = max(_saved_cue_abort_deg, VAR_CUE_ABORT_THRESHOLD_MIN_DEG)
+CUE_ABORT_THRESHOLD_RAISED_FROM_DEG = (_saved_cue_abort_deg
+                                       if VAR_CUE_ABORT_THRESHOLD_DEG > _saved_cue_abort_deg + 1e-9 else None)
 _click_attenuation_remaining = state.get('click_attenuation_sessions_remaining')
 
 STIM_DURATION_RESET_FROM_S = (state.get('stim_duration_s')
@@ -561,6 +569,10 @@ if VAR_ASYM_STEP is not None:
     my_bpod.register_value('ASYM_WRONG_THRESHOLD_DEG', _wrong_deg)
 my_bpod.register_value('HU_HISTORY_SEEDED', debiaser.seeded_trials)
 my_bpod.register_value('STAGE3_RULES', STAGE3_RULES)
+if CUE_ABORT_THRESHOLD_RAISED_FROM_DEG is not None:
+    my_bpod.register_value('CUE_ABORT_THRESHOLD_RAISED_FROM_DEG', CUE_ABORT_THRESHOLD_RAISED_FROM_DEG)
+    print("In-trial abort limit {0:.1f}deg (minimum; saved value was {1:.1f}deg)".format(
+        VAR_CUE_ABORT_THRESHOLD_DEG, CUE_ABORT_THRESHOLD_RAISED_FROM_DEG), flush=True)
 
 log_python_t0 = host_clock.now()
 runner = TrialRunner(my_bpod, rotary, log_python_t0, still_poll_hz=VAR_STILL_POLL_HZ,
@@ -1431,6 +1443,7 @@ if RIGHT_TURN_DEG is not None:
     state.set('right_turn_threshold_deg', _next_right)
     print("{0}: {1} of {2} choices were right turns -> right-turn threshold next session "
           "{3:.1f}deg".format(VAR_SUBJECT_ID, _n_right, _n_resp, _next_right), flush=True)
+state.set('in_trial_threshold_deg', VAR_CUE_ABORT_THRESHOLD_DEG)   # the 12.5deg minimum (2026-12-23)
 state.save()
 
 print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, premature rate={3:.1%} "
