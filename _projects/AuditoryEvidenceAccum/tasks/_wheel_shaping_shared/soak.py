@@ -17,6 +17,8 @@ Mouse profile (env vars, all optional):
                     in DotOnsetDelay, crossing the response threshold 0.35s after it began);
                     the stillness check (Stages 3 and 4) must catch it, so none of them is rewarded
   SOAK_P_CUE_ABORT P(turn during the cue/jitter, Stages 3-4 abort), default 0.03
+  SOAK_P_CUE_ABORT_CORRECT P(such a turn goes toward the correct side); unset = always the
+                    positive threshold (as before)
   SOAK_P_HOLD_STILL P(a clean hold: no jiggle at the start of WaitQuiescence), default 0
 State (stand-in for subjects/<id>/wheel_shaping_state.json):
   SOAK_STATE_JSON  JSON dict merged over the stage's defaults
@@ -117,7 +119,9 @@ class Bpod(object):
                      ('SESSION-NAME', 'SOAK'),
                      ('SESSION-STARTED', started)):
             row('INFO', '', '', k, v)
-    def register_value(self, k, v, flush=True): row('VAL', '', '', k, v)
+    def register_value(self, k, v, flush=True):
+        if k == 'TRIAL_SIDE': CUR_SIDE[0] = v   # for SOAK_P_CUE_ABORT_CORRECT
+        row('VAL', '', '', k, v)
     def send_state_machine(self, sma): self._uploaded = sma; time.sleep(0.004)
     def softcode_handler_function(self, code): pass
     def loop_handler(self): pass
@@ -303,6 +307,14 @@ def mouse_plan(state, conds, timer=None):
             return _start_lead_turn((timer or 0.0) + FAKE_DOT_LAG_S - lead)
         return lambda t: None
     if state in ('CuePeriod', 'DotOnsetDelay') and rot and random.random() < float(os.environ.get('SOAK_P_CUE_ABORT', '0.03')):
+        _pca = os.environ.get('SOAK_P_CUE_ABORT_CORRECT')
+        if _pca and CUR_SIDE[0] in ('L', 'R'):
+            # a controlled early turn: toward the correct side (R clicks -> the negative threshold,
+            # as the stages' rewarded event) with probability _pca
+            neg, pos = sorted(rot[:2], key=_ev_sign)
+            good, bad = (neg, pos) if CUR_SIDE[0] == 'R' else (pos, neg)
+            ev = good if random.random() < float(_pca) else bad
+            return lambda t: ev if t > 0.05 else None
         return lambda t: rot[-1] if t > 0.05 else None
     if state in ('Reward', 'Consumption') :
         return lambda t: 'Port1In' if random.random() < 0.002 else None
@@ -366,6 +378,7 @@ else:
     print('SOAK: using the REAL dot display (rig stimulus screen)', flush=True)
 import camera_recorder
 LAST_SIDE = [None]
+CUR_SIDE = [None]   # the running trial's TRIAL_SIDE (the clicks' side)
 FAKE_DOT_LAG_S = 0.023   # measured on this fake: DotOnsetDelay end -> dot painted
 TURN = {}   # the planned turn, carried from WheelDotPeriod (guard) into WheelResponse
 class FakeCam(object):

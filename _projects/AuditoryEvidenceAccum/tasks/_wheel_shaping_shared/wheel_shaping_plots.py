@@ -257,7 +257,7 @@ class WheelShapingPlots(object):
         self._withheld_count = 0
         self._turns = {'L': 0, 'R': 0}
         self._main_responded = 0
-        self._main_attempts = 0          # Stage 4's gate (2026-12-18, D3): premature on main trials
+        self._main_attempts = 0          # Stage 3/4 gates: premature on main trials
         self._main_aborts = 0
         self._main_correct = 0
         self._cur_day_water_ul = None
@@ -737,7 +737,6 @@ class WheelShapingPlots(object):
         WarmupGate, so the numbers here are the ones that decide. """
         st = self._session_status
         n = self._session_trial_count
-        abort_rate = self._outcome4_counts.get('abort', 0) / float(n) if n else 0.0
         acc = self._main_correct / float(self._main_responded) if self._main_responded else None
         fit = self._click_fit
         rows = []
@@ -776,9 +775,10 @@ class WheelShapingPlots(object):
         else:
             need_n, n_ok = '>= 100', self._main_responded >= 100
             abort_limit = staircase.STAGE4_ABORT_RATE_GATE
-            # Stage 4's gate (2026-12-18, D3): premature trials over MAIN attempts only (no warm-up,
-            # no repeats), as the task's PREMATURE_RATE_MAIN
-            abort_rate = (self._main_aborts / float(self._main_attempts)) if self._main_attempts else 0.0
+        # Both gates count premature trials over MAIN attempts only (no warm-up, no correction
+        # trials), as the tasks' PREMATURE_RATE_MAIN: Stage 4 since 2026-12-18 (D3), Stage 3 since
+        # 2026-12-22 (per instruction)
+        abort_rate = (self._main_aborts / float(self._main_attempts)) if self._main_attempts else 0.0
         z_ok = None if fit is None else bool(fit['criterion_met'])
         checks = [n_ok, abort_rate < abort_limit]
         if self._stage == 4:
@@ -792,12 +792,12 @@ class WheelShapingPlots(object):
             q = self._cur_quiescence_s if self._cur_quiescence_s is not None else st.get('quiescence_s')
             resp_ok = thr >= resp_target * self._threshold_final_deg - 1e-9
             q_ok = q is not None and q >= staircase.STAGE4_QUIESCENCE_CEILING_S - 1e-9
-            checks += [resp_ok, q_ok]
+            two_sided_ok = bool(st.get('two_sided_on'))   # 2026-12-22: done needs a two-sided session
+            checks += [resp_ok, q_ok, two_sided_ok]
         rows.append(('SESSION QUALIFIES: {0}'.format('YES' if all(checks) else 'not yet'), 'head'))
         check('responded main trials', self._main_responded, need_n, n_ok)
-        # Stage 3 (2026-12-16): the 'abort' outcomes are every premature trial (wheel aborts,
-        # MovedBeforeDot, EarlyTurn) over all attempts -- the premature rate, never "abort rate"
-        check('premature rate' if self._stage == 3 else 'premature (main)', pct(abort_rate),
+        # the 'abort' outcomes are every premature trial (wheel aborts, MovedBeforeDot), main trials
+        check('premature (main)', pct(abort_rate),
               '< {0:.0%}'.format(abort_limit), abort_rate < abort_limit)
         if self._stage == 4:
             check('accuracy (main)', pct(acc), '> {0:.0%}'.format(acc_gate), checks[2])
@@ -828,6 +828,10 @@ class WheelShapingPlots(object):
                   '>= {0:.1f}deg'.format(resp_target * self._threshold_final_deg), resp_ok)
             check('hold (+50ms/10 clean)', '-' if q is None else '{0:.3f}s'.format(q),
                   '>= {0:.2f}s'.format(staircase.STAGE4_QUIESCENCE_CEILING_S), q_ok)
+            check('two-sided clicks', 'on' if two_sided_ok else 'off', 'on', two_sided_ok)
+            if not two_sided_ok:
+                rows.append(('    on after a session at {0:.2f}s, >= {1:.0%} clean holds'.format(
+                    staircase.STAGE4_QUIESCENCE_CEILING_S, staircase.STAGE4_TWO_SIDED_MIN_CLEAN_HOLD), 'info'))
             rows.append(('DONE after 1 qualifying session', 'head'))
         # the task ends the session on either of these (it used to be its own panel)
         rows.append(('ENGAGEMENT (else session ends)', 'head'))
@@ -1194,12 +1198,15 @@ class WheelShapingPlots(object):
         self._click_stop_coll = LineCollection([], colors='black', linewidths=2.0,
                                                label='crossing / stop')
         ax.add_collection(self._click_stop_coll)
-        ax.axvspan(0, staircase.CUE_DURATION_S, color='#eeeeee', zorder=0)
-        ax.axvline(staircase.CUE_DURATION_S, color='gray', linestyle='--', linewidth=0.7)
+        # The cue of the stage shown: Stage 4's is 0.5s (2026-12-18), Stage 3's 0.35s. It used to
+        # be CUE_DURATION_S for both, so Stage 4's raster shaded a 0.35s cue.
+        cue_s = staircase.STAGE4_CUE_S if self._stage == 4 else staircase.CUE_DURATION_S
+        self._cue_span = ax.axvspan(0, cue_s, color='#eeeeee', zorder=0)
+        ax.axvline(cue_s, color='gray', linestyle='--', linewidth=0.7)
         ax.set_xlim(0, 1.0)
         ax.set_ylim(-0.5, CLICK_RASTER_ROWS - 0.5)
         ax.set_yticks([])
-        ax.set_xlabel('s from cue onset (shaded: {0:g}s cue)'.format(staircase.CUE_DURATION_S),
+        ax.set_xlabel('s from cue onset (shaded: {0:g}s cue)'.format(cue_s),
                       fontsize=8)
         ax.set_title(u'Clicks, last {0} trials (label: click side \u2192 correct turn)'.format(
             CLICK_RASTER_ROWS), fontsize=8, pad=12)

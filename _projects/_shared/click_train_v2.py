@@ -93,7 +93,12 @@ _GAMMA_BY_LEVEL = {
     'G22': 0.22,
     'G38': 0.38,
     'G65': 0.65,
+    'G80': 0.80,   # 2026-12-22: Stage 4's two-sided easy level. Not in DIFFICULTY_ORDER, so
+                   # draw_difficulty() and every existing caller are unchanged.
 }
+# gamma -> grid level, for callers that pick a gamma rather than a level
+LEVEL_BY_GAMMA = {g: lvl for lvl, g in _GAMMA_BY_LEVEL.items()}
+LEVEL_BY_GAMMA[1.0] = 'AOS'
 
 
 def _rates_for_gamma(gamma, total_rate):

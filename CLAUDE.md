@@ -829,6 +829,28 @@ wheel from Stage 1 onward (no wheel-only, dot-less phase anywhere in the curricu
     `DOT_DIAMETER_PX`): 1.5x would put 53px off screen at the edge position.
   - `derive_intrial_threshold.py` measures only sound onset -> dot (80/95/99th percentiles), never
     writes state.
+- **Stage 4 rules of 2026-12-22 (per instruction; `STAGE4_RULES='2026-12-22'`, `STAGE3_RULES='2026-12-22'`)**
+  -- details in `parameter_progression.md` ("Stage 4: two-sided clicks", "Stage 4: in-trial abort limit"):
+  - Two-sided clicks: off until a session with >= 100 attempts at the 0.55s hold, >= 80% held
+    cleanly (`staircase.next_two_sided()`, state key `two_sided_clicks_on`, never off); then main
+    trials are gamma 1 / 0.8 / 0.65, one third each, warm-up gamma 1, honest trains (correct side
+    >= 2 clicks ahead in the cue). `click_train_v2` gained `G80` (not in `DIFFICULTY_ORDER`) and
+    `LEVEL_BY_GAMMA`. The next main trial's gamma is drawn before the ITI build (trap D1). Stage 4
+    is done only after a qualifying session with two-sided clicks.
+  - Stage 4's in-trial abort limit is at least 12.5deg (`VAR_CUE_ABORT_THRESHOLD_MIN_DEG`; saved 10deg
+    placeholders are raised at start). An early turn toward the correct side counts as a response
+    for the response-threshold staircase (`STAIRCASE_COUNT`); wrong side breaks the run; unknown
+    direction (pre-dot stillness check) is skipped.
+  - In-trial abort limit: +2.5deg next session after >= 20 early turns of known direction, >= 80%
+    toward the correct side (`staircase.next_cue_abort_threshold()`), up to min(20deg, response -
+    5deg); writes `in_trial_threshold_deg`. The 2deg pre-dot stillness check is unchanged.
+  - Stage 3's qualifying premature rate counts main trials only (`PREMATURE_RATE_MAIN`, as Stage 4);
+    `PREMATURE_RATE` (all attempts) is still logged and still drives the abort-flash rule.
+  - No same-side repeat after an abort in Stages 3 and 4: the next trial is an ordinary draw.
+    Stage 3's correction trials after errors are unchanged. Old sessions' `TRIAL_TYPE='repeat'`
+    still parse.
+  - The click raster shades each stage's own cue (`staircase.STAGE4_CUE_S` = 0.5s for Stage 4); it
+    showed 0.35s for Stage 4.
 - **2026-11-11 training changes (the user's `training_changes_spec.md`, after Ott et al. 2024
   and Pinto et al. 2018)** -- details per parameter in `parameter_progression.md`:
   - Quiescence: IBL's truncated exponential (`staircase.draw_quiescence_hold()`), ceiling 0.55s,

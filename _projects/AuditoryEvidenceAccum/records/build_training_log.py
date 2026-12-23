@@ -131,6 +131,16 @@ SESSION_VAL_FIELDS = [
     ('stage4_rules', 'STAGE4_RULES', 'str', 'first'),
     ('premature_rate_main', 'PREMATURE_RATE_MAIN', 'num', 'last'),
     ('dot_diameter_px', 'DOT_DIAMETER_PX', 'num', 'first'),   # 600 since 2026-12-21 (480 before)
+    # 2026-12-22: Stage 4 two-sided clicks (gamma 1 / 0.8) and the hold-fidelity rule that turns them on
+    ('two_sided_on', 'TWO_SIDED_ON', 'str', 'first'),
+    ('two_sided_next', 'TWO_SIDED_NEXT', 'str', 'last'),
+    ('hold_clean_fraction', 'HOLD_CLEAN_FRACTION_AT_FINAL', 'num', 'last'),
+    ('accuracy_gamma_100', 'ACCURACY_GAMMA_100', 'num', 'last'),
+    ('accuracy_gamma_80', 'ACCURACY_GAMMA_80', 'num', 'last'),
+    ('accuracy_gamma_65', 'ACCURACY_GAMMA_65', 'num', 'last'),
+    # 2026-12-22: Stage 4's in-trial abort limit, raised when early turns are controlled
+    ('cue_abort_threshold_next_deg', 'CUE_ABORT_THRESHOLD_NEXT_DEG', 'num', 'last'),
+    ('aborts_correct_dir', 'ABORTS_CORRECT_DIR', 'num', 'last'),
 ]
 
 # Every key a stage script persists in wheel_shaping_state.json, and the column that shows it (None:
@@ -158,6 +168,8 @@ STATE_KEY_COLUMNS = {
     'right_turn_threshold_deg': 'right_turn_threshold_next_deg',   # UM002 only (subject_overrides.py)
     'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
     'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
+    'two_sided_clicks_on': 'two_sided_next',   # Stage 4, since 2026-12-22
+    'in_trial_threshold_deg': 'cue_abort_threshold_next_deg',   # Stage 4 writes it since 2026-12-22
 }
 
 
@@ -851,10 +863,18 @@ COLUMNS = [
     ('right_turn_threshold_next_deg', 'Right-turn threshold next (deg)'),
     ('stage4_done', 'Done (Stage 4)'),
     ('stage4_rules', 'Stage 4 rules'),
-    ('premature_rate_main', 'Premature rate, main trials (Stage 4)'),
+    ('premature_rate_main', 'Premature rate, main trials'),   # Stage 4; Stage 3 since 2026-12-22
     ('abort_flash_on', 'Abort flash'),
     ('abort_flash_next', 'Abort flash next'),
     ('dot_diameter_px', 'Dot diameter (px)'),
+    ('two_sided_on', 'Two-sided clicks (Stage 4)'),
+    ('two_sided_next', 'Two-sided clicks next'),
+    ('hold_clean_fraction', 'Clean holds at 0.55s'),
+    ('accuracy_gamma_100', 'Accuracy gamma 1 (Stage 4)'),
+    ('accuracy_gamma_80', 'Accuracy gamma 0.8 (Stage 4)'),
+    ('accuracy_gamma_65', 'Accuracy gamma 0.65 (Stage 4)'),
+    ('cue_abort_threshold_next_deg', 'Abort limit next (deg)'),
+    ('aborts_correct_dir', 'Early turns toward correct side'),
     ('p_right_target_end', 'Debias P(R) end'),
     ('iti_reset_from_s', 'ITI reset from (s)'),
     ('cue_reset_from_s', 'Cue reset from (s)'),

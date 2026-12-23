@@ -241,6 +241,67 @@ STAGE4_QUIESCENCE_STEP_UP_S = 0.05   # since 2026-12-18 (D2; 0.025 before): 0.25
 STAGE4_QUIESCENCE_START_S = STAGE234_QUIESCENCE_CEILING_S   # where Stage 4's hold starts for a
                                      # subject whose hold staircase was never unlocked
 
+# Two-sided clicks in Stage 4 (2026-12-22, per instruction: "clicks from both sides ... high gamma
+# values, after hold to initiate has been reached with good fidelity"). Off until a session in which
+# the hold reached STAGE4_QUIESCENCE_CEILING_S and was held cleanly (no break) on at least
+# STAGE4_TWO_SIDED_MIN_CLEAN_HOLD of >= STAGE4_TWO_SIDED_MIN_HOLD_TRIALS attempts at that level; on
+# from the NEXT session (one mix for a whole session) and never off again. One third each of gamma
+# 1, 0.8 and 0.65 (the user's choice, 2026-12-22). Warm-up stays gamma 1.
+STAGE4_TWO_SIDED_GAMMA_MIX = ((1.0, 1 / 3.0), (0.8, 1 / 3.0), (0.65, 1 / 3.0))   # (gamma, p), main trials
+STAGE4_TWO_SIDED_MIN_HOLD_TRIALS = 100
+STAGE4_TWO_SIDED_MIN_CLEAN_HOLD = 0.80
+STAGE4_HONEST_MARGIN = 2     # a two-sided train is redrawn until its correct side has >= 2 more
+                             # clicks than the other inside the 0.5s cue
+
+STAGE4_CUE_S = 0.50          # Stage 4's fixed cue (since 2026-12-18; Stage 3 keeps CUE_DURATION_S).
+                             # Here so the live plots shade the right cue per stage.
+
+# Stage 4's in-trial abort limit rises when the early turns are controlled (2026-12-22, per
+# instruction): after a session with >= STAGE4_ABORT_RAISE_MIN_ABORTS cue/jitter aborts of known
+# direction, >= STAGE4_ABORT_RAISE_MIN_CORRECT of them toward the correct side, the next session's
+# limit is +STAGE4_ABORT_RAISE_STEP_DEG, up to min(STAGE4_ABORT_LIMIT_MAX_DEG, response threshold -
+# STAGE4_ABORT_LIMIT_RESPONSE_GAP_DEG). Never lowered automatically.
+STAGE4_ABORT_RAISE_MIN_ABORTS = 20
+STAGE4_ABORT_RAISE_MIN_CORRECT = 0.80
+STAGE4_ABORT_RAISE_STEP_DEG = 2.5
+STAGE4_ABORT_LIMIT_MAX_DEG = 20.0
+STAGE4_ABORT_LIMIT_RESPONSE_GAP_DEG = 5.0
+
+
+def next_cue_abort_threshold(cur_deg, n_correct_dir, n_known, response_deg):
+    """ (next_deg, reason) for Stage 4's in-trial abort limit next session. """
+    cap = min(STAGE4_ABORT_LIMIT_MAX_DEG, response_deg - STAGE4_ABORT_LIMIT_RESPONSE_GAP_DEG)
+    if n_known < STAGE4_ABORT_RAISE_MIN_ABORTS:
+        return cur_deg, 'too_few_aborts'
+    if n_correct_dir / float(n_known) < STAGE4_ABORT_RAISE_MIN_CORRECT - 1e-9:
+        return cur_deg, 'aborts_not_controlled'
+    if cur_deg >= cap - 1e-9:
+        return cur_deg, 'at_cap'
+    return round(min(cap, cur_deg + STAGE4_ABORT_RAISE_STEP_DEG), 3), 'raised'
+
+
+def draw_stage4_gamma(two_sided_on, rng):
+    """ A main trial's gamma: 1.0 while two-sided clicks are off, else one draw from
+    STAGE4_TWO_SIDED_GAMMA_MIX. """
+    if not two_sided_on:
+        return 1.0
+    gammas = [g for g, _ in STAGE4_TWO_SIDED_GAMMA_MIX]
+    probs = [p for _, p in STAGE4_TWO_SIDED_GAMMA_MIX]
+    return float(gammas[int(rng.choice(len(gammas), p=probs))])
+
+
+def next_two_sided(on, hold_trials_at_final, clean_holds_at_final):
+    """ (next_on, reason) for the next Stage 4 session. Never switches off. hold_trials_at_final:
+    attempts this session whose hold scale was already at STAGE4_QUIESCENCE_CEILING_S;
+    clean_holds_at_final: those of them held without a break. """
+    if on:
+        return True, 'already_on'
+    if hold_trials_at_final < STAGE4_TWO_SIDED_MIN_HOLD_TRIALS:
+        return False, 'too_few_holds_at_final'
+    if clean_holds_at_final / float(hold_trials_at_final) < STAGE4_TWO_SIDED_MIN_CLEAN_HOLD - 1e-9:
+        return False, 'hold_fidelity_low'
+    return True, 'hold_fidelity_met'
+
 # The response threshold's fallback for Stages 3-4 when a subject's state has no
 # 'threshold_fraction' yet (normally Stage 2 has set it): one value for all three (spec B9), Stage
 # 2's own ceiling. The former Stage 5 used to fall back to 0.45 instead.

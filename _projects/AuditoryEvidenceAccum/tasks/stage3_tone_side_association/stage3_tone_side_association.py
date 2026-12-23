@@ -39,7 +39,8 @@ couldn't show whether the association existed.
     (stage3_scaffold.RESERVE_ASYM_ENABLED): the dot gain is sized to the nominal threshold, so at a
     40% correct-turn threshold the dot stopped well short of the screen edge (UM002). A saved
     asym_step is ignored. Never met by session 8: STAGE3_FLAG_CHECK_SPEAKERS.
-  - An abort re-offers the same side (TRIAL_TYPE='repeat', fresh clicks), as in Stage 4.
+  - Since 2026-12-22 an abort no longer re-offers the same side (it did, as TRIAL_TYPE='repeat',
+    until then): the next trial is drawn as usual. Same in Stage 4.
   - Advance to Stage 4 after 2 consecutive qualifying sessions at the last step (since 2026-12-16;
     1 from 2026-12-04).
   - Premature trials (2026-12-16): a wheel abort in the cue or jitter, or a wheel not still at dot
@@ -245,13 +246,15 @@ VAR_TRIAL_COUNT_ADVANCE = 100        # lowered from the doc's original 200, per 
 VAR_STIM_DURATION_S = staircase.CUE_DURATION_S   # fixed 0.35s cue through Stages 3-4 (spec A6/B3)
 # No cue-to-go delay in Stage 3 since 2026-12-16 (it was 0.1-0.2s, unintended at this stage): the
 # only wait between the cue and the dot is the dot jitter below. Stage 4 keeps its own delay.
-STAGE3_RULES = '2026-12-21'           # registered per session; change it whenever a Stage 3 rule
+STAGE3_RULES = '2026-12-22'           # registered per session; change it whenever a Stage 3 rule
                                       # changes (GIT_COMMIT is 'unknown' on the rig). '2026-12-16b':
                                       # no early-turn guard, white-screen flash on aborts.
                                       # '2026-12-18': a timeout costs the error ITI; session stops
                                       # after 5 min with no choice / no trial started.
                                       # '2026-12-21': the abort flash is off by default and
                                       # switched on per animal (subject_overrides.abort_flash_on).
+                                      # '2026-12-22': no same-side repeat after an abort; the
+                                      # qualifying premature rate counts main trials only.
                                       # '2026-12-17': a response timeout counts in the Hu debiaser
                                       # as an error on its side
 
@@ -657,6 +660,8 @@ session_trial_count = 0        # MAIN trials only -- feeds VAR_TRIAL_COUNT_ADVAN
 total_attempts = 0              # every trial attempt (warmup+main), feeds abort_rate
 total_aborts = 0                # wheel aborts in the cue machine (cue / jitter)
 total_premature = 0             # every premature trial: wheel aborts + pre_dot
+main_attempts = 0               # main-trial attempts (no warm-up, no correction trials)...
+main_premature = 0              # ...and how many were premature: the gate's rate since 2026-12-22
 consecutive_aborts = 0          # premature trials in a row (any type)
 last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
 main_trial_correct = []         # bools, MAIN trials only (no warmup/correction/repeat) -- feeds
@@ -667,8 +672,6 @@ warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WA
                               VAR_WARMUP_EXIT_MAX_BIAS)
 fresh_trial_count = 0           # non-repeat trial draws so far this session
 prev_error_side = None          # side of the previous responded trial if it was an error
-pending_repeat = False          # an abort re-offers the same side
-repeat_side = None
 
 
 warmup_exit_logged = False
@@ -732,19 +735,16 @@ while True:
 
     trial += 1
     try:
-        if pending_repeat:
-            trial_type = 'repeat'
-            side = repeat_side
-            is_correction = False
-            pending_repeat = False
-        else:
-            fresh_trial_count += 1
-            side, is_correction = sides.next_side(prev_error_side)
-            trial_type = ('correction' if is_correction else
-                          'warmup' if warmup.next_is_warmup() else 'main')
-            if trial_type == 'main' and not warmup_exit_logged:
-                _log_warmup_exit()
-        # The debiaser's target for a fresh draw; a correction or repeat trial's side is fixed.
+        # Since 2026-12-22 (per instruction) an abort no longer re-offers the same side: every trial
+        # is drawn as usual (TRIAL_TYPE='repeat' is gone). Correction trials after ERRORS are
+        # unchanged.
+        fresh_trial_count += 1
+        side, is_correction = sides.next_side(prev_error_side)
+        trial_type = ('correction' if is_correction else
+                      'warmup' if warmup.next_is_warmup() else 'main')
+        if trial_type == 'main' and not warmup_exit_logged:
+            _log_warmup_exit()
+        # The debiaser's target for a fresh draw; a correction trial's side is fixed.
         p_right_target = (debiaser.last['p_right'] if trial_type in ('warmup', 'main')
                           else (1.0 if side == 'R' else 0.0))
         hu_e = ((debiaser.last['e_right'], debiaser.last['e_left']) if trial_type in ('warmup', 'main')
@@ -1157,10 +1157,14 @@ while True:
         cue_lick_times_abs = cue_result['lick_times_abs']
 
         total_attempts += 1
+        if trial_type == 'main':
+            main_attempts += 1
 
         if aborted:
             total_aborts += 1
             total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
             abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
@@ -1172,8 +1176,6 @@ while True:
                 click_stop_s = _register_clicks_played(
                     cue_send_t + cue_visited['WheelAbort'][-1][0], cue_audio['t'], trial_clicks,
                     cap_s=CLICK_STOP_CAP_S)
-            pending_repeat = True
-            repeat_side = side
             # 'INCLUDED' means: did this trial produce a genuine L/R response (Reward or
             # ErrorConsumption)? False here (and for NoResponse) -- analysis applies its own
             # filters downstream, this is not a second, redundant filter.
@@ -1228,15 +1230,15 @@ while True:
             outcome_state, outcome, rewarded = 'DotTimeout', 'Abort', False
         else:
             outcome_state, outcome, rewarded = 'Unknown', 'Unknown', False
-        # Premature trials in the choice machine: same cost as an abort (7s, same side re-offered,
-        # counted toward consecutive aborts); not choices, so not in the debiaser, the regression
+        # Premature trials in the choice machine: same cost as an abort (7s; a fresh side next since
+        # 2026-12-22; counted toward consecutive aborts); not choices, so not in the debiaser, the regression
         # or accuracy, and prev_error_side is left as it was.
         premature_type = {'MovedBeforeDot': 'pre_dot'}.get(outcome_state)
         if premature_type is not None:
             total_premature += 1
+            if trial_type == 'main':
+                main_premature += 1
             consecutive_aborts += 1
-            pending_repeat = True
-            repeat_side = side
             runner.register('PREMATURE_TYPE', premature_type)
         else:
             consecutive_aborts = 0
@@ -1367,6 +1369,12 @@ accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
 abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
 premature_rate = (total_premature / float(total_attempts)) if total_attempts else 0.0
 runner.register('PREMATURE_RATE', round(premature_rate, 4))
+# The qualifying gate counts MAIN trials only since 2026-12-22 (per instruction): premature main
+# trials over main attempts, no warm-up or correction trials -- as Stage 4's PREMATURE_RATE_MAIN.
+# PREMATURE_RATE (all attempts) is still logged and still drives the abort-flash switch-on rule.
+premature_rate_main = (main_premature / float(main_attempts)) if main_attempts else 0.0
+runner.register('PREMATURE_RATE_MAIN', round(premature_rate_main, 4))
+runner.register('MAIN_ATTEMPTS', main_attempts)
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
 click_fit = choice_regression.fit_choice_regression(choice_trials)
@@ -1378,7 +1386,7 @@ if click_fit:
     runner.register('WIN_STAY_WEIGHT', round(click_fit['b_win'], 4))
     runner.register('CLICK_WEIGHT_N', click_fit['n'])
 runner.register('CLICK_CRITERION_MET', click_criterion_met)
-this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, premature_rate,
+this_session_gates_met = stage3_scaffold.session_qualifies(session_trial_count, premature_rate_main,
                                                            click_criterion_met)
 runner.register('STAGE3_QUALIFYING', this_session_gates_met)
 new_progress, progress_events, advance_ready, check_speakers = stage3_scaffold.end_session(
@@ -1426,9 +1434,9 @@ if RIGHT_TURN_DEG is not None:
 state.save()
 
 print("Session: {0} main trials ({1} correction trials), accuracy(AOS)={2:.1%}, premature rate={3:.1%} "
-      "(wheel aborts {4:.1%}), qualifying={5}".format(session_trial_count, correction_trial_count,
-                                                     accuracy_aos, premature_rate, abort_rate,
-                                                     this_session_gates_met), flush=True)
+      "on main trials ({6:.1%} on all attempts; wheel aborts {4:.1%}), qualifying={5}".format(
+          session_trial_count, correction_trial_count, accuracy_aos, premature_rate_main, abort_rate,
+          this_session_gates_met, premature_rate), flush=True)
 if click_fit:
     print("Click weight {0:.2f} (z {1:.1f}), previous-choice weight {2:.2f}, win-stay weight {3:.2f} "
           "over {4} trials -- click criterion {5}".format(

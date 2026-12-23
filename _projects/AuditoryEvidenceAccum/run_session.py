@@ -924,6 +924,8 @@ class PlotFeeder(object):
             session_status['p_corr'] = _num('P_CORR')
             session_status['tail_mode'] = session_vals.get('CLICK_TAIL_MODE')
             session_status['asym_step'] = session_vals.get('ASYM_STEP')
+        if info['stage'] == 4:   # 2026-12-22: the session's click mode (checklist row)
+            session_status['two_sided_on'] = str(session_vals.get('TWO_SIDED_ON')) == 'True'
         # Stage 4 only -- CLICK_LEVEL_ATTENUATED is a per-trial VAL, logged as the string
         # 'True'/'False' (see session_csv_parser's own str-vs-float VAL convention).
         click_attenuated = (first_trial_vals.get('CLICK_LEVEL_ATTENUATED')
