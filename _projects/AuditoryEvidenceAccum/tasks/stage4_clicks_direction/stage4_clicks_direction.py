@@ -697,6 +697,9 @@ n_aborts_correct_dir = 0        # ...and of them, toward the correct side (abort
 # prepared, so the draw never depends on the outcome. None = draw at the trial.
 planned_main_gamma = None
 main_correct_by_gamma = {}      # gamma -> [bools], main responded trials (session-end accuracy per gamma)
+main_attempts_by_gamma = {}     # gamma -> main attempts      } Part C of the 2026-12-23 spec:
+main_premature_by_gamma = {}    # gamma -> premature of them  } per-gamma premature rate and
+main_rt_by_gamma = {}           # gamma -> [s], response times } median RT (correct + error)
 hold_trials_at_final = 0        # attempts whose hold scale was already at the 0.55s ceiling...
 clean_holds_at_final = 0        # ...and of them, held without a break (the two-sided switch-on rule)
 
@@ -1278,12 +1281,14 @@ while True:
         total_attempts += 1
         if trial_type == 'main':
             main_attempts += 1
+            main_attempts_by_gamma[gamma] = main_attempts_by_gamma.get(gamma, 0) + 1
 
         if aborted:
             total_aborts += 1
             total_premature += 1
             if trial_type == 'main':
                 main_premature += 1
+                main_premature_by_gamma[gamma] = main_premature_by_gamma.get(gamma, 0) + 1
             consecutive_aborts += 1
             abort_time_abs = cue_send_t + cue_visited['WheelAbort'][-1][0]
             abort_epoch = 'jitter' if was_visited(cue_visited, 'DotOnsetDelay') else 'cue'
@@ -1360,6 +1365,7 @@ while True:
             total_premature += 1
             if trial_type == 'main':
                 main_premature += 1
+                main_premature_by_gamma[gamma] = main_premature_by_gamma.get(gamma, 0) + 1
             consecutive_aborts += 1
             # direction known only when an abort event (not PC_NotStill) entered MovedBeforeDot
             _staircase_premature(_note_abort_direction(choice_events, visited['MovedBeforeDot'][-1][0], side))
@@ -1464,6 +1470,8 @@ while True:
         response_time_s = (visited[outcome_state][-1][0]
                             if outcome_state in ('Reward', 'ErrorConsumption') else None)
         click_diff = (n_cue_r - n_cue_l) if response_time_s is not None else None   # cue window
+        if trial_type == 'main' and response_time_s is not None:
+            main_rt_by_gamma.setdefault(gamma, []).append(response_time_s)
 
         # Display only: the turn's rotary sign for the movement raster (a right turn, response 'R',
         # is the negative crossing: rewarded_event for R clicks is left_event).
@@ -1532,9 +1540,24 @@ this_session_gates_met = staircase.stage4_gates_met(
 # Since 2026-12-22 Stage 4 is only done after a qualifying session WITH two-sided clicks.
 this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON)
 
-# Accuracy per gamma (main responded trials), and the two-sided switch for the next session.
-for _g, _c in sorted(main_correct_by_gamma.items(), reverse=True):
-    runner.register('ACCURACY_GAMMA_{0}'.format(int(round(_g * 100))), round(sum(_c) / float(len(_c)), 4))
+# Per gamma (Part C, 2026-12-23): main attempts, accuracy (main responded trials), premature rate
+# (main attempts), median response time (dot -> crossing, correct and error). Keys _100/_80/_65.
+gamma_summary = []
+for _g in sorted(main_attempts_by_gamma, reverse=True):
+    _k = int(round(_g * 100))
+    _n = main_attempts_by_gamma[_g]
+    _c = main_correct_by_gamma.get(_g, [])
+    _rt = main_rt_by_gamma.get(_g, [])
+    _acc = round(sum(_c) / float(len(_c)), 4) if _c else None
+    _prem = round(main_premature_by_gamma.get(_g, 0) / float(_n), 4)
+    _mrt = round(float(np.median(_rt)), 4) if _rt else None
+    runner.register('MAIN_TRIALS_GAMMA_{0}'.format(_k), _n)
+    if _acc is not None:
+        runner.register('ACCURACY_GAMMA_{0}'.format(_k), _acc)
+    runner.register('PREMATURE_RATE_GAMMA_{0}'.format(_k), _prem)
+    if _mrt is not None:
+        runner.register('MEDIAN_RT_GAMMA_{0}'.format(_k), _mrt)
+    gamma_summary.append((_g, _n, _acc, _prem, _mrt))
 hold_clean_fraction = (clean_holds_at_final / float(hold_trials_at_final)) if hold_trials_at_final else None
 runner.register('HOLD_TRIALS_AT_FINAL', hold_trials_at_final)
 if hold_clean_fraction is not None:
@@ -1600,12 +1623,13 @@ print("Response threshold {0:.1f}deg = {1:.0%} of final (target {2:.0%}); hold s
     staircase.STAGE4_RESPONSE_THRESHOLD_FINAL_FRACTION,
     '{0:.3f}s (target {1:.2f}s)'.format(quiescence_obj.current_s, staircase.STAGE4_QUIESCENCE_CEILING_S)
     if quiescence_unlocked else 'fixed (quiescence never unlocked)'), flush=True)
-print("Clicks: {0}; accuracy per gamma: {1}".format(
-    'two-sided (gamma mix {0})'.format(', '.join('{0:g}: {1:.0%}'.format(g, p)
-                                                 for g, p in staircase.STAGE4_TWO_SIDED_GAMMA_MIX))
-    if TWO_SIDED_ON else 'one-sided (gamma 1)',
-    ', '.join('{0:g}: {1:.0%} of {2}'.format(g, sum(c) / float(len(c)), len(c))
-              for g, c in sorted(main_correct_by_gamma.items(), reverse=True)) or '-'), flush=True)
+print("Clicks: {0}".format(
+    'two-sided (gamma mix {0})'.format(', '.join('{0:g}: {1:.0%}'.format(g, p) for g, p in _mix_now))
+    if TWO_SIDED_ON else 'one-sided (gamma 1)'), flush=True)
+for _g, _n, _acc, _prem, _mrt in gamma_summary:
+    print("  gamma {0:g}: {1} main trials, accuracy {2}, premature {3:.0%}, median RT {4}".format(
+        _g, _n, '-' if _acc is None else '{0:.0%}'.format(_acc), _prem,
+        '-' if _mrt is None else '{0:.3f}s'.format(_mrt)), flush=True)
 print("Hold at {0:.2f}s: {1} attempts, {2} clean ({3}); two-sided clicks next session: {4} ({5})".format(
     staircase.STAGE4_QUIESCENCE_CEILING_S, hold_trials_at_final, clean_holds_at_final,
     '-' if hold_clean_fraction is None else '{0:.0%}'.format(hold_clean_fraction),
