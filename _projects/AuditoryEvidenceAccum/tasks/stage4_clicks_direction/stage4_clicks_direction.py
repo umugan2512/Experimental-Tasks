@@ -876,6 +876,15 @@ while True:
         else:
             (trial_clicks, stim_seed, stim_resamples, _g, n_redraws), trial_wave = _make_trial_audio(side, gamma)
             cue_slot = 0
+        if os.environ.get('SOAK_ASSERTS') == '1':
+            # Soak only (2026-12-23): the logged gamma is the gamma played -- the train in hand was
+            # generated at that gamma's rates, for this trial's side.
+            _r_high, _r_low = click_train._rates_for_gamma(gamma, click_train.VAR_TOTAL_RATE_HZ)
+            _want = (_r_low, _r_high) if side == 'R' else (_r_high, _r_low)
+            assert _g == gamma, ('prepared gamma', _g, gamma)
+            assert (abs(trial_clicks['nominal_r_left'] - _want[0]) < 1e-9
+                    and abs(trial_clicks['nominal_r_right'] - _want[1]) < 1e-9), (
+                'played rates', trial_clicks['nominal_r_left'], trial_clicks['nominal_r_right'], gamma, side)
         runner.register('AUDIO_SOURCE', 'iti' if trial_wave is None else 'quiescence')
         runner.register('GAMMA', gamma)
         if gamma < 1.0:
