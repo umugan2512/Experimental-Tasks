@@ -410,6 +410,7 @@ state = session_state.StageState(VAR_PROJECT_DIR, VAR_SUBJECT_ID, defaults={
     'sessions_trial_count_history': [],   # shared list name with Stage 1/2 -- harmless, unused by
                                            # this stage's own gate (stage4_sessions_history)
     'hu_debias_history': [],              # [[side, correct], ...] responded trials, Stage 3-4
+    'gamma_mix_step': 0,                  # 2026-12-23: staircase.STAGE4_GAMMA_MIX_STEPS index
     'stage4_sessions_history': [],        # bools: did each past Stage-4 session meet
                                            # staircase.stage4_gates_met()? (a record only; one
                                            # qualifying session finishes Stage 4 since 2026-12-04)
@@ -506,6 +507,8 @@ quiescence_obj = staircase.QuiescenceStaircase(
 # Off: every trial is gamma 1, exactly as before. On: main trials draw gamma from
 # staircase.STAGE4_TWO_SIDED_GAMMA_MIX; warm-up trials stay gamma 1.
 TWO_SIDED_ON = bool(state.get('two_sided_clicks_on'))
+# The mix's step (2026-12-23): easy-weighted first, uniform once gamma 0.65 is >= 70% correct.
+GAMMA_MIX_STEP = max(0, min(staircase.STAGE4_GAMMA_MIX_LAST_STEP, int(state.get('gamma_mix_step'))))
 
 # --- connect to Bpod, resolve modules ----------------------------------------------------------------
 
@@ -581,7 +584,9 @@ if CUE_ABORT_THRESHOLD_RAISED_FROM_DEG is not None:
         VAR_CUE_ABORT_THRESHOLD_DEG, CUE_ABORT_THRESHOLD_RAISED_FROM_DEG), flush=True)
 # The gamma levels main trials can draw this session, and their weights (2026-12-23; one level,
 # gamma 1, while two-sided clicks are off). GAMMA (per trial) is signed: + = right.
-_mix_now = staircase.STAGE4_TWO_SIDED_GAMMA_MIX if TWO_SIDED_ON else ((1.0, 1.0),)
+_mix_now = staircase.stage4_gamma_mix(GAMMA_MIX_STEP) if TWO_SIDED_ON else ((1.0, 1.0),)
+if TWO_SIDED_ON:
+    my_bpod.register_value('GAMMA_MIX_STEP', GAMMA_MIX_STEP)
 my_bpod.register_value('STAGE4_GAMMA_LEVELS', ','.join('{0:g}'.format(g) for g, _p in _mix_now))
 my_bpod.register_value('STAGE4_GAMMA_MIX', ','.join('{0:g}:{1:g}'.format(g, p) for g, p in _mix_now))
 my_bpod.register_value('STIM_DURATION_FIXED_S', VAR_STIM_DURATION_S)
@@ -642,7 +647,8 @@ bench_plots = WheelShapingPlots(
     session_status={'click_attenuated': _click_attenuation_remaining > 0,
                      'in_trial_threshold_deg': VAR_CUE_ABORT_THRESHOLD_DEG,
                      'quiescence_s': quiescence_obj.current_s if quiescence_unlocked else None,
-                     'two_sided_on': TWO_SIDED_ON},
+                     'two_sided_on': TWO_SIDED_ON,
+                     'gamma_mix_step': GAMMA_MIX_STEP if TWO_SIDED_ON else None},
     reward_ul=VAR_REWARD_UL,
     # See stage1_wheel_shaping.py's own identical comment -- suppresses this script's own popup
     # window only when launched from run_session.py, which shows the same data in its own window.
@@ -855,7 +861,7 @@ while True:
         p_right_target = debiaser.last['p_right']
         if trial_type == 'main':
             gamma = (planned_main_gamma if planned_main_gamma is not None
-                     else staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random))
+                     else staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random, GAMMA_MIX_STEP))
         else:
             gamma = 1.0   # warm-up: one-sided
         planned_main_gamma = None
@@ -1205,7 +1211,7 @@ while True:
             threading.Thread(target=_upload_trial_audio, daemon=True).start()
         # The next main trial's gamma is drawn now, before its clicks are built (trap D1). Built for
         # gamma 1 while the warm-up is still running; a mismatch only costs an upload in WaitQuiescence.
-        planned_main_gamma = staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random)
+        planned_main_gamma = staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random, GAMMA_MIX_STEP)
         _build_gamma = planned_main_gamma if warmup.exit_reason is not None else 1.0
         next_audio.prepare_after_outcome(
             lambda s, g=_build_gamma: _make_trial_audio(s, g),
@@ -1537,8 +1543,10 @@ this_session_gates_met = staircase.stage4_gates_met(
     click_criterion_met=click_criterion_met,
     response_threshold_fraction=threshold_obj.current_fraction,
     quiescence_s=quiescence_obj.current_s if quiescence_unlocked else None)
-# Since 2026-12-22 Stage 4 is only done after a qualifying session WITH two-sided clicks.
-this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON)
+# Since 2026-12-22 Stage 4 is only done after a qualifying session WITH two-sided clicks; since
+# 2026-12-23 at the uniform gamma mix.
+this_session_gates_met = bool(this_session_gates_met and TWO_SIDED_ON
+                              and GAMMA_MIX_STEP == staircase.STAGE4_GAMMA_MIX_LAST_STEP)
 
 # Per gamma (Part C, 2026-12-23): main attempts, accuracy (main responded trials), premature rate
 # (main attempts), median response time (dot -> crossing, correct and error). Keys _100/_80/_65.
@@ -1567,6 +1575,15 @@ two_sided_next, two_sided_reason = staircase.next_two_sided(TWO_SIDED_ON, hold_t
 runner.register('TWO_SIDED_NEXT', two_sided_next)
 runner.register('TWO_SIDED_REASON', two_sided_reason)
 state.set('two_sided_clicks_on', two_sided_next)
+# The gamma mix's step for the next session (only moves while two-sided clicks are on).
+gamma_mix_next, gamma_mix_reason = GAMMA_MIX_STEP, 'two_sided_off'
+if TWO_SIDED_ON:
+    _c65 = main_correct_by_gamma.get(0.65, [])
+    gamma_mix_next, gamma_mix_reason = staircase.next_gamma_mix_step(
+        GAMMA_MIX_STEP, session_trial_count, len(_c65), sum(_c65))
+    runner.register('GAMMA_MIX_STEP_NEXT', gamma_mix_next)
+    runner.register('GAMMA_MIX_STEP_REASON', gamma_mix_reason)
+state.set('gamma_mix_step', gamma_mix_next)
 
 # The in-trial abort limit for the next session (2026-12-22): raised when the early turns were
 # controlled, i.e. mostly toward the correct side.
@@ -1626,6 +1643,9 @@ print("Response threshold {0:.1f}deg = {1:.0%} of final (target {2:.0%}); hold s
 print("Clicks: {0}".format(
     'two-sided (gamma mix {0})'.format(', '.join('{0:g}: {1:.0%}'.format(g, p) for g, p in _mix_now))
     if TWO_SIDED_ON else 'one-sided (gamma 1)'), flush=True)
+if TWO_SIDED_ON:
+    print("Gamma mix step {0}/{1}; next session: step {2} ({3})".format(
+        GAMMA_MIX_STEP, staircase.STAGE4_GAMMA_MIX_LAST_STEP, gamma_mix_next, gamma_mix_reason), flush=True)
 for _g, _n, _acc, _prem, _mrt in gamma_summary:
     print("  gamma {0:g}: {1} main trials, accuracy {2}, premature {3:.0%}, median RT {4}".format(
         _g, _n, '-' if _acc is None else '{0:.0%}'.format(_acc), _prem,

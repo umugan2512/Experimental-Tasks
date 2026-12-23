@@ -3303,7 +3303,7 @@ checks44['stage4_wiring'] = all(k in _s4_44 for k in (
     "state.set('in_trial_threshold_deg', cue_abort_next_deg)",
     "runner.register('ABORT_DIRECTION_CORRECT', bool(correct))",
     'staircase.STAGE4_HONEST_MARGIN',
-    'planned_main_gamma = staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random)',
+    'planned_main_gamma = staircase.draw_stage4_gamma(TWO_SIDED_ON, np.random, GAMMA_MIX_STEP)',
     # abort limit >= 12.5deg; deliberate early turns count for the response staircase
     'VAR_CUE_ABORT_THRESHOLD_MIN_DEG = 12.5',
     "VAR_CUE_ABORT_THRESHOLD_DEG = max(_saved_cue_abort_deg, VAR_CUE_ABORT_THRESHOLD_MIN_DEG)",

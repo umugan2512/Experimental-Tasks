@@ -248,6 +248,20 @@ STAGE4_QUIESCENCE_START_S = STAGE234_QUIESCENCE_CEILING_S   # where Stage 4's ho
 # from the NEXT session (one mix for a whole session) and never off again. One third each of gamma
 # 1, 0.8 and 0.65 (the user's choice, 2026-12-22). Warm-up stays gamma 1.
 STAGE4_TWO_SIDED_GAMMA_MIX = ((1.0, 1 / 3.0), (0.8, 1 / 3.0), (0.65, 1 / 3.0))   # (gamma, p), main trials
+# The mix starts weighted toward the easy end and steps toward uniform (2026-12-23, per instruction:
+# "higher weights for the easier ones ... as criteria is met the probabilities should become
+# uniform"). One step per session that had >= STAGE4_GAMMA_STEP_MIN_MAIN responded main trials and
+# >= STAGE4_GAMMA_STEP_MIN_G65 responded gamma-0.65 main trials, >= STAGE4_GAMMA_STEP_MIN_ACC of them
+# correct (next_gamma_mix_step()). Never back. Saved per animal as gamma_mix_step.
+STAGE4_GAMMA_MIX_STEPS = (
+    ((1.0, 0.60), (0.8, 0.25), (0.65, 0.15)),
+    ((1.0, 0.50), (0.8, 0.30), (0.65, 0.20)),
+    STAGE4_TWO_SIDED_GAMMA_MIX,
+)
+STAGE4_GAMMA_MIX_LAST_STEP = len(STAGE4_GAMMA_MIX_STEPS) - 1
+STAGE4_GAMMA_STEP_MIN_MAIN = 100
+STAGE4_GAMMA_STEP_MIN_G65 = 20
+STAGE4_GAMMA_STEP_MIN_ACC = 0.70
 STAGE4_TWO_SIDED_MIN_HOLD_TRIALS = 100
 STAGE4_TWO_SIDED_MIN_CLEAN_HOLD = 0.80
 STAGE4_HONEST_MARGIN = 2     # a two-sided train is redrawn until its correct side has >= 2 more
@@ -280,14 +294,35 @@ def next_cue_abort_threshold(cur_deg, n_correct_dir, n_known, response_deg):
     return round(min(cap, cur_deg + STAGE4_ABORT_RAISE_STEP_DEG), 3), 'raised'
 
 
-def draw_stage4_gamma(two_sided_on, rng):
-    """ A main trial's gamma: 1.0 while two-sided clicks are off, else one draw from
-    STAGE4_TWO_SIDED_GAMMA_MIX. """
+def stage4_gamma_mix(step):
+    """ The (gamma, p) mix of a mix step (clipped to the valid steps). """
+    return STAGE4_GAMMA_MIX_STEPS[max(0, min(STAGE4_GAMMA_MIX_LAST_STEP, int(step)))]
+
+
+def draw_stage4_gamma(two_sided_on, rng, step=STAGE4_GAMMA_MIX_LAST_STEP):
+    """ A main trial's gamma: 1.0 while two-sided clicks are off (no RNG use), else one draw from
+    the mix of `step` (STAGE4_GAMMA_MIX_STEPS; default the last, uniform one). """
     if not two_sided_on:
         return 1.0
-    gammas = [g for g, _ in STAGE4_TWO_SIDED_GAMMA_MIX]
-    probs = [p for _, p in STAGE4_TWO_SIDED_GAMMA_MIX]
+    mix = stage4_gamma_mix(step)
+    gammas = [g for g, _ in mix]
+    probs = [p for _, p in mix]
     return float(gammas[int(rng.choice(len(gammas), p=probs))])
+
+
+def next_gamma_mix_step(step, n_main, n_g65, correct_g65):
+    """ (next_step, reason) for the next Stage 4 session's gamma mix. n_main: responded main trials;
+    n_g65 / correct_g65: responded gamma-0.65 main trials and how many were correct. """
+    step = max(0, min(STAGE4_GAMMA_MIX_LAST_STEP, int(step)))
+    if step >= STAGE4_GAMMA_MIX_LAST_STEP:
+        return step, 'at_uniform'
+    if n_main < STAGE4_GAMMA_STEP_MIN_MAIN:
+        return step, 'too_few_main'
+    if n_g65 < STAGE4_GAMMA_STEP_MIN_G65:
+        return step, 'too_few_g65'
+    if correct_g65 / float(n_g65) < STAGE4_GAMMA_STEP_MIN_ACC - 1e-9:
+        return step, 'g65_accuracy_low'
+    return step + 1, 'stepped'
 
 
 def next_two_sided(on, hold_trials_at_final, clean_holds_at_final):

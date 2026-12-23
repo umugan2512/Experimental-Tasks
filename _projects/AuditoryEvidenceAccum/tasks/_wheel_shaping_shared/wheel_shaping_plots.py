@@ -809,7 +809,10 @@ class WheelShapingPlots(object):
             q = self._cur_quiescence_s if self._cur_quiescence_s is not None else st.get('quiescence_s')
             resp_ok = thr >= resp_target * self._threshold_final_deg - 1e-9
             q_ok = q is not None and q >= staircase.STAGE4_QUIESCENCE_CEILING_S - 1e-9
-            two_sided_ok = bool(st.get('two_sided_on'))   # 2026-12-22: done needs a two-sided session
+            # done needs a two-sided session (2026-12-22) at the uniform gamma mix (2026-12-23)
+            mix_step = st.get('gamma_mix_step')
+            two_sided_ok = bool(st.get('two_sided_on')) and (
+                mix_step is None or mix_step >= staircase.STAGE4_GAMMA_MIX_LAST_STEP)
             checks += [resp_ok, q_ok, two_sided_ok]
         rows.append(('SESSION QUALIFIES: {0}'.format('YES' if all(checks) else 'not yet'), 'head'))
         check('responded main trials', self._main_responded, need_n, n_ok)
@@ -845,8 +848,14 @@ class WheelShapingPlots(object):
                   '>= {0:.1f}deg'.format(resp_target * self._threshold_final_deg), resp_ok)
             check('hold (+50ms/10 clean)', '-' if q is None else '{0:.3f}s'.format(q),
                   '>= {0:.2f}s'.format(staircase.STAGE4_QUIESCENCE_CEILING_S), q_ok)
-            check('two-sided clicks', 'on' if two_sided_ok else 'off', 'on', two_sided_ok)
-            if not two_sided_ok:
+            check('two-sided clicks', ('off' if not st.get('two_sided_on') else
+                                       'mix {0}/{1}'.format(mix_step, staircase.STAGE4_GAMMA_MIX_LAST_STEP)
+                                       if mix_step is not None else 'on'),
+                  'uniform', two_sided_ok)
+            if st.get('two_sided_on') and not two_sided_ok:
+                rows.append(('    mix steps up after >= {0:.0%} correct at gamma 0.65'.format(
+                    staircase.STAGE4_GAMMA_STEP_MIN_ACC), 'info'))
+            if not st.get('two_sided_on'):
                 rows.append(('    on after a session at {0:.2f}s, >= {1:.0%} clean holds'.format(
                     staircase.STAGE4_QUIESCENCE_CEILING_S, staircase.STAGE4_TWO_SIDED_MIN_CLEAN_HOLD), 'info'))
             rows.append(('DONE after 1 qualifying session', 'head'))

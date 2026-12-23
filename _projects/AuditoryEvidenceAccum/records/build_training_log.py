@@ -140,6 +140,9 @@ SESSION_VAL_FIELDS = [
     ('accuracy_gamma_65', 'ACCURACY_GAMMA_65', 'num', 'last'),
     # 2026-12-23: per-gamma summary (Stage 4) and the gate's gamma-1 accuracy
     ('acc_gamma1', 'ACC_GAMMA1', 'num', 'last'),
+    ('gamma_mix_step', 'GAMMA_MIX_STEP', 'num', 'first'),
+    ('gamma_mix_step_next', 'GAMMA_MIX_STEP_NEXT', 'num', 'last'),
+    ('stage4_gamma_mix', 'STAGE4_GAMMA_MIX', 'str', 'first'),
     ('main_trials_gamma_100', 'MAIN_TRIALS_GAMMA_100', 'num', 'last'),
     ('main_trials_gamma_80', 'MAIN_TRIALS_GAMMA_80', 'num', 'last'),
     ('main_trials_gamma_65', 'MAIN_TRIALS_GAMMA_65', 'num', 'last'),
@@ -180,6 +183,7 @@ STATE_KEY_COLUMNS = {
     'abort_flash_on': 'abort_flash_next',   # Stages 3/4, since 2026-12-21
     'stim_duration_s': 'cue_duration_s',   # Stage 4's cue (0.50s), saved since 2026-12-18
     'two_sided_clicks_on': 'two_sided_next',   # Stage 4, since 2026-12-22
+    'gamma_mix_step': 'gamma_mix_step_next',   # Stage 4, since 2026-12-23
     'in_trial_threshold_deg': 'cue_abort_threshold_next_deg',   # Stage 4 writes it since 2026-12-22
 }
 
@@ -885,6 +889,9 @@ COLUMNS = [
     ('accuracy_gamma_80', 'Accuracy gamma 0.8 (Stage 4)'),
     ('accuracy_gamma_65', 'Accuracy gamma 0.65 (Stage 4)'),
     ('acc_gamma1', 'Accuracy gamma 1, gate (Stage 4)'),
+    ('gamma_mix_step', 'Gamma mix step'),
+    ('gamma_mix_step_next', 'Gamma mix step next'),
+    ('stage4_gamma_mix', 'Gamma mix (gamma:p)'),
     ('main_trials_gamma_100', 'Main trials gamma 1'),
     ('main_trials_gamma_80', 'Main trials gamma 0.8'),
     ('main_trials_gamma_65', 'Main trials gamma 0.65'),
