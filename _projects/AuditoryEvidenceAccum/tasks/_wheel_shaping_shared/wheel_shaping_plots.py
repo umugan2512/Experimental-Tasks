@@ -405,6 +405,13 @@ class WheelShapingPlots(object):
 
     # --- data intake -------------------------------------------------------------------------------
 
+    def _fit_clicks(self):
+        """ The click-weight fit as the task makes it: Stage 4 on the cue's click difference
+        (2026-12-23, B4) when every responded trial has one, Stage 3 on the side (+-1). """
+        if self._stage == 4 and all(t.get('click_diff') is not None for t in self._choice_trials):
+            return choice_regression.fit_choice_regression(self._choice_trials, stim_key='click_diff')
+        return choice_regression.fit_choice_regression(self._choice_trials)
+
     def add_trial(self, side, magnitude_deg, threshold_deg, outcome, gain_mult=None, iti_s=None,
                    direction_ratio=None, lick_times_abs=None, reward_time_abs=None,
                    trial_type=None, in_trial_threshold_deg=None, p_right_target=None,
@@ -522,7 +529,8 @@ class WheelShapingPlots(object):
             if outcome in ('Reward', 'NoReward'):
                 choice = side if outcome == 'Reward' else ('L' if side == 'R' else 'R')
                 self._choice_trials.append({'choice': choice, 'stim': side,
-                                            'rewarded': outcome == 'Reward', 'fit': ttype0 == 'main'})
+                                            'rewarded': outcome == 'Reward', 'fit': ttype0 == 'main',
+                                            'click_diff': click_diff})
                 if ttype0 == 'main':
                     self._main_responded += 1
                     self._main_correct += outcome == 'Reward'
@@ -530,7 +538,7 @@ class WheelShapingPlots(object):
                         self._main_responded_g1 += 1
                         self._main_correct_g1 += outcome == 'Reward'
                     if self._stage in (3, 4) and self._main_responded % CLICK_Z_REFIT_EVERY == 0:
-                        self._click_fit = choice_regression.fit_choice_regression(self._choice_trials)
+                        self._click_fit = self._fit_clicks()
                         if self._click_fit is not None:
                             self._click_z_series.append((row, self._click_fit['z_click']))
             if e_right is not None and e_left is not None:

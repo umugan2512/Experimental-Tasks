@@ -1396,7 +1396,8 @@ while True:
             debiaser.record(*hu_entry)
         if correct is not None:
             choice_trials.append({'choice': response, 'stim': side, 'rewarded': bool(correct),
-                                  'fit': trial_type == 'main'})
+                                  'fit': trial_type == 'main',
+                                  'click_diff': n_cue_r - n_cue_l})   # B4, 2026-12-23
 
         # accuracy_aos (session end) is conditional on a genuine L/R response -- a NoResponse
         # trial contributes to neither the numerator nor denominator here (it's already a
@@ -1512,7 +1513,8 @@ runner.register('PREMATURE_RATE_MAIN', round(premature_rate_main, 4))
 runner.register('MAIN_ATTEMPTS', main_attempts)
 
 # Is the choice driven by the clicks rather than by trial history? (spec A7)
-click_fit = choice_regression.fit_choice_regression(choice_trials)
+# S = the cue's right-minus-left click count, unit SD (2026-12-23, B4), not the side +-1
+click_fit = choice_regression.fit_choice_regression(choice_trials, stim_key='click_diff')
 click_criterion_met = bool(click_fit and click_fit['criterion_met'])
 if click_fit:
     runner.register('CLICK_WEIGHT', round(click_fit['b_click'], 4))
