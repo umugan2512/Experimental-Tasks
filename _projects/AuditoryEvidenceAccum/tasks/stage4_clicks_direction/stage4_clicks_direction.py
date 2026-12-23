@@ -678,7 +678,10 @@ main_attempts = 0               # main-trial attempts (no warm-up, no repeats), 
 main_premature = 0              # ...and how many of them were premature
 consecutive_aborts = 0          # premature trials in a row (any type)
 last_choice_time = session_start_time   # last Reward/error; VAR_NO_CHOICE_TIMEOUT_S
-main_trial_correct = []         # bools, MAIN trials only -- feeds accuracy_aos + sub-chance check
+main_trial_correct = []         # bools, MAIN responded trials (every gamma)
+main_correct_gamma1 = []        # ...gamma-1 main trials only: the > 70% gate (accuracy_aos) and the
+                                # sub-chance stop (2026-12-23, B1/B3: harder gammas don't make
+                                # Stage 4 harder to leave). Same list as above while two-sided is off.
 warmup = staircase.WarmupGate(VAR_WARMUP_TRIAL_MIN, VAR_WARMUP_TRIAL_MAX, VAR_WARMUP_EXIT_ACCURACY,
                               VAR_WARMUP_EXIT_MAX_BIAS)
 fresh_trial_count = 0           # non-repeat trial draws so far this session
@@ -810,8 +813,8 @@ while True:
     if now - last_choice_time >= VAR_NO_CHOICE_TIMEOUT_S:
         session_end_reason = 'no_choice_5min'
         break
-    if len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
-        recent = main_trial_correct[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
+    if len(main_correct_gamma1) >= VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS:
+        recent = main_correct_gamma1[-(VAR_SUBCHANCE_BLOCK_SIZE * VAR_SUBCHANCE_BLOCKS):]
         blocks = [recent[i:i + VAR_SUBCHANCE_BLOCK_SIZE]
                   for i in range(0, len(recent), VAR_SUBCHANCE_BLOCK_SIZE)]
         if all((sum(b) / float(len(b))) < 0.5 for b in blocks):
@@ -1310,7 +1313,7 @@ while True:
                                    quiescence_s=quiescence_scale_this_trial,
                                    click_times_l=trial_clicks['left_times'],
                                    click_times_r=trial_clicks['right_times'],
-                                   click_stop_s=click_stop_s)
+                                   click_stop_s=click_stop_s, gamma=gamma)
             continue
 
         if not decision_result.get('ran', False):
@@ -1405,6 +1408,8 @@ while True:
             session_trial_count += 1
             main_trial_correct.append(bool(correct))
             main_correct_by_gamma.setdefault(gamma, []).append(bool(correct))
+            if gamma >= 1.0:
+                main_correct_gamma1.append(bool(correct))
 
         # When the click train stopped (the 0.5s cue's end; CueComplete's STOP), and how many
         # clicks the animal heard.
@@ -1471,7 +1476,7 @@ while True:
                                quiescence_s=quiescence_scale_this_trial,
                                click_times_l=trial_clicks['left_times'],
                                click_times_r=trial_clicks['right_times'],
-                               click_stop_s=click_stop_s)
+                               click_stop_s=click_stop_s, gamma=gamma)
 
     except Exception as err:
         print("Trial {0} FAILED: {1}".format(trial, err), flush=True)
@@ -1491,8 +1496,11 @@ print("Session ending: {0}".format(session_end_reason or 'Stop/Kill/crash (see l
 
 # --- session-end bookkeeping: advancement gate + click-attenuation countdown -------------------------
 
-accuracy_aos = (sum(main_trial_correct) / float(len(main_trial_correct))
-                if main_trial_correct else 0.0)
+# The gate's accuracy: gamma-1 main trials only (2026-12-23, B1); every main trial while two-sided
+# clicks are off.
+accuracy_aos = (sum(main_correct_gamma1) / float(len(main_correct_gamma1))
+                if main_correct_gamma1 else 0.0)
+runner.register('ACC_GAMMA1', round(accuracy_aos, 4) if main_correct_gamma1 else None)
 abort_rate = (total_aborts / float(total_attempts)) if total_attempts else 0.0   # wheel aborts only
 # Premature = every turn before the dot (cue/jitter wheel aborts + pre_dot), as Stage 3.
 # PREMATURE_RATE: all attempts (Stage 3's meaning); PREMATURE_RATE_MAIN: main-trial attempts only
@@ -1581,7 +1589,7 @@ if QUIESCENCE_STARTED_HERE:
     state.set('quiescence_unlocked', True)
 state.save()
 
-print("Session: {0} main trials, accuracy(main)={1:.1%}, premature rate={2:.1%} on main trials "
+print("Session: {0} main trials, accuracy(gamma 1, the gate's)={1:.1%}, premature rate={2:.1%} on main trials "
       "({3:.1%} on all attempts; wheel aborts {4:.1%}), gates_met={5}".format(
           session_trial_count, accuracy_aos, premature_rate_main, premature_rate, abort_rate,
           this_session_gates_met), flush=True)
@@ -1618,7 +1626,7 @@ else:
     print("Click weight: too few main trials to fit -- criterion not met", flush=True)
 print("STAGE 4 DONE (1 qualifying session with two-sided clicks; last built stage): {0}".format(
     "yes" if advance_ready else "no"), flush=True)
-if accuracy_aos <= 0.5 and len(main_trial_correct) >= VAR_SUBCHANCE_BLOCK_SIZE:
+if accuracy_aos <= 0.5 and len(main_correct_gamma1) >= VAR_SUBCHANCE_BLOCK_SIZE:
     print("NOTE: accuracy is at or below chance -- per the doc's Tag J, before declaring a "
           "non-learner: (1) verify per-rig speaker SPL calibration measured at the head position, "
           "(2) inspect ears for infection, (3) confirm response to a brief supra-threshold "

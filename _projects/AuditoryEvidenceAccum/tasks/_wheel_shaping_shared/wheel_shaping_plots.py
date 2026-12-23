@@ -260,6 +260,8 @@ class WheelShapingPlots(object):
         self._main_attempts = 0          # Stage 3/4 gates: premature on main trials
         self._main_aborts = 0
         self._main_correct = 0
+        self._main_responded_g1 = 0      # Stage 4 (2026-12-23): the gate's accuracy is on gamma-1
+        self._main_correct_g1 = 0        # main trials; gamma None (older sessions) counts as 1
         self._cur_day_water_ul = None
         self._cur_quiescence_s = None
         self._warmup_ended_at = None
@@ -408,7 +410,8 @@ class WheelShapingPlots(object):
                    trial_type=None, in_trial_threshold_deg=None, p_right_target=None,
                    response_time_s=None, click_diff=None, stim_duration_s=None,
                    quiescence_s=None, day_water_ul=None, e_right=None, e_left=None,
-                   click_times_l=None, click_times_r=None, click_stop_s=None, turn_sign=None):
+                   click_times_l=None, click_times_r=None, click_stop_s=None, turn_sign=None,
+                   gamma=None):
         """ Call once per trial. side='L'/'R' (whichever direction the movement was, even if
         below threshold -- use the larger-magnitude direction for a NoMovement trial); magnitude_deg
         is the signed peak displacement that trial; outcome is 'Rewarded'/'Withheld'/'NoMovement'
@@ -523,6 +526,9 @@ class WheelShapingPlots(object):
                 if ttype0 == 'main':
                     self._main_responded += 1
                     self._main_correct += outcome == 'Reward'
+                    if gamma is None or abs(float(gamma)) >= 1.0:
+                        self._main_responded_g1 += 1
+                        self._main_correct_g1 += outcome == 'Reward'
                     if self._stage in (3, 4) and self._main_responded % CLICK_Z_REFIT_EVERY == 0:
                         self._click_fit = choice_regression.fit_choice_regression(self._choice_trials)
                         if self._click_fit is not None:
@@ -783,6 +789,9 @@ class WheelShapingPlots(object):
         checks = [n_ok, abort_rate < abort_limit]
         if self._stage == 4:
             acc_gate = staircase.STAGE4_ACCURACY_GATE
+            # as the task (2026-12-23, B1): gamma-1 main trials only
+            acc = (self._main_correct_g1 / float(self._main_responded_g1)
+                   if self._main_responded_g1 else None)
             checks.append(acc is not None and acc > acc_gate)
         checks.append(bool(z_ok))
         if self._stage == 4:
@@ -800,7 +809,7 @@ class WheelShapingPlots(object):
         check('premature (main)', pct(abort_rate),
               '< {0:.0%}'.format(abort_limit), abort_rate < abort_limit)
         if self._stage == 4:
-            check('accuracy (main)', pct(acc), '> {0:.0%}'.format(acc_gate), checks[2])
+            check('accuracy (gamma 1)', pct(acc), '> {0:.0%}'.format(acc_gate), checks[2])
         check('click-weight z', '-' if fit is None else '{0:.1f}'.format(fit['z_click']),
               '>= {0:g}'.format(choice_regression.CLICK_WEIGHT_Z_CRITERION), z_ok)
         if fit is None:

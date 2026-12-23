@@ -1033,6 +1033,9 @@ class PlotFeeder(object):
             kwargs['quiescence_s'] = _val_float(av, 'QUIESCENCE_SCALE_S')
             kwargs['e_right'] = _val_float(av, 'E_RIGHT')   # Hu debiaser, fresh draws only
             kwargs['e_left'] = _val_float(av, 'E_LEFT')
+            gamma = _val_float(av, 'GAMMA')   # Stage 4 since 2026-12-22 (signed since 12-23)
+            if gamma is not None:
+                kwargs['gamma'] = abs(gamma)
             # The turn that ended the trial, as a rotary sign (the crossing's own threshold sign):
             # the movement raster plots it where the wheel went, not at the click side.
             turn_sign = _crossing_sign(trial, config)
